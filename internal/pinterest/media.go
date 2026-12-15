@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -203,6 +204,9 @@ func newMediaFetcherWithTransport(timeout time.Duration, userAgent string, custo
 		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 		transport = &http.Transport{
 			ForceAttemptHTTP2:     true,
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS13,
+			},
 			MaxIdleConns:          128,
 			MaxIdleConnsPerHost:   32,
 			MaxConnsPerHost:       64,

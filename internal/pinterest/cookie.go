@@ -8,12 +8,18 @@ import (
 	"time"
 )
 
-// AnonymousCookieJar starts empty and accepts only a naturally emitted
-// csrftoken cookie from Pinterest HTTPS hosts. Identity cookies such as _auth
-// and _pinterest_sess are always rejected.
+type cookieKey struct {
+	domain string
+	name   string
+}
+
+// AnonymousCookieJar starts empty and accepts only naturally emitted guest
+// cookies from Pinterest HTTPS hosts (such as csrftoken, _pinterest_sess, tst,
+// l_o, __Secure-s_a, _routing_id, _b, and _auth=0). Authenticated session
+// cookies (_auth with any value other than "0") are always rejected.
 type AnonymousCookieJar struct {
 	mu              sync.RWMutex
-	tokens          map[string]storedCookie
+	cookies         map[cookieKey]storedCookie
 	testAllowedHost string
 }
 
@@ -25,13 +31,27 @@ type storedCookie struct {
 // NewAnonymousCookieJar constructs an empty anonymous cookie jar.
 func NewAnonymousCookieJar() *AnonymousCookieJar {
 	return &AnonymousCookieJar{
-		tokens: make(map[string]storedCookie),
+		cookies: make(map[cookieKey]storedCookie),
 	}
 }
 
 func isPinterestHost(host string) bool {
 	h := strings.ToLower(strings.TrimSuffix(host, "."))
 	return h == "pinterest.com" || strings.HasSuffix(h, ".pinterest.com")
+}
+
+func isAllowedGuestCookie(c *http.Cookie) bool {
+	if c == nil {
+		return false
+	}
+	name := strings.TrimSpace(c.Name)
+	if name == "" {
+		return false
+	}
+	if strings.EqualFold(name, "_auth") {
+		return strings.TrimSpace(c.Value) == "0"
+	}
+	return true
 }
 
 func (j *AnonymousCookieJar) isAllowedURL(u *url.URL) bool {
@@ -60,7 +80,8 @@ func (j *AnonymousCookieJar) isAllowedCookieDomain(cookieDomain, reqHost string)
 	return reqHost == domain || strings.HasSuffix(reqHost, "."+domain)
 }
 
-// SetCookies stores only non-empty csrftoken cookies for allowed Pinterest HTTPS origins.
+// SetCookies stores guest cookies for allowed Pinterest HTTPS origins while
+// rejecting authenticated _auth values.
 func (j *AnonymousCookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	if !j.isAllowedURL(u) {
 		return
@@ -72,7 +93,7 @@ func (j *AnonymousCookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	defer j.mu.Unlock()
 
 	for _, c := range cookies {
-		if c == nil || !strings.EqualFold(c.Name, "csrftoken") {
+		if !isAllowedGuestCookie(c) {
 			continue
 		}
 		if !j.isAllowedCookieDomain(c.Domain, reqHost) {
@@ -82,8 +103,12 @@ func (j *AnonymousCookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 		if domainKey == "" {
 			domainKey = reqHost
 		}
+		key := cookieKey{
+			domain: domainKey,
+			name:   strings.ToLower(strings.TrimSpace(c.Name)),
+		}
 		if c.MaxAge < 0 || (!c.Expires.IsZero() && !c.Expires.After(now)) {
-			delete(j.tokens, domainKey)
+			delete(j.cookies, key)
 			continue
 		}
 		var exp time.Time
@@ -93,11 +118,11 @@ func (j *AnonymousCookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 			exp = c.Expires
 		}
 		copied := *c
-		j.tokens[domainKey] = storedCookie{cookie: &copied, expires: exp}
+		j.cookies[key] = storedCookie{cookie: &copied, expires: exp}
 	}
 }
 
-// Cookies returns only the active csrftoken cookie if u is an allowed Pinterest HTTPS origin.
+// Cookies returns active guest cookies if u is an allowed Pinterest HTTPS origin.
 func (j *AnonymousCookieJar) Cookies(u *url.URL) []*http.Cookie {
 	if !j.isAllowedURL(u) {
 		return nil
@@ -109,12 +134,12 @@ func (j *AnonymousCookieJar) Cookies(u *url.URL) []*http.Cookie {
 	defer j.mu.Unlock()
 
 	var result []*http.Cookie
-	for domainKey, entry := range j.tokens {
+	for key, entry := range j.cookies {
 		if !entry.expires.IsZero() && !now.Before(entry.expires) {
-			delete(j.tokens, domainKey)
+			delete(j.cookies, key)
 			continue
 		}
-		if reqHost == domainKey || strings.HasSuffix(reqHost, "."+domainKey) {
+		if reqHost == key.domain || strings.HasSuffix(reqHost, "."+key.domain) {
 			copied := *entry.cookie
 			result = append(result, &copied)
 		}
@@ -122,19 +147,39 @@ func (j *AnonymousCookieJar) Cookies(u *url.URL) []*http.Cookie {
 	return result
 }
 
-// CSRFToken returns the current anonymous csrftoken value for u, if any.
-func (j *AnonymousCookieJar) CSRFToken(u *url.URL) string {
+// CookieValue returns the active value of the named cookie for u, if present.
+func (j *AnonymousCookieJar) CookieValue(u *url.URL, name string) string {
 	for _, c := range j.Cookies(u) {
-		if strings.EqualFold(c.Name, "csrftoken") && c.Value != "" {
+		if strings.EqualFold(c.Name, name) && c.Value != "" {
 			return c.Value
 		}
 	}
 	return ""
 }
 
+// CSRFToken returns the current anonymous csrftoken value for u, if any.
+func (j *AnonymousCookieJar) CSRFToken(u *url.URL) string {
+	return j.CookieValue(u, "csrftoken")
+}
+
+// HasGuestSession reports whether the jar currently holds Pinterest guest
+// session cookies (csrftoken or anonymous session tokens).
+func (j *AnonymousCookieJar) HasGuestSession(u *url.URL) bool {
+	for _, c := range j.Cookies(u) {
+		if c.Value == "" {
+			continue
+		}
+		switch strings.ToLower(c.Name) {
+		case "csrftoken", "_pinterest_sess", "tst", "l_o", "__secure-s_a":
+			return true
+		}
+	}
+	return false
+}
+
 // Clear removes all stored cookies from the jar.
 func (j *AnonymousCookieJar) Clear() {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	clear(j.tokens)
+	clear(j.cookies)
 }

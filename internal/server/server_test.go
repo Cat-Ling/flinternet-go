@@ -115,15 +115,10 @@ func newTestServerWithShareKey(t *testing.T, shareKey string) (*Server, *int) {
 	if err != nil {
 		t.Fatalf("web.StaticFS failed: %v", err)
 	}
-	tmplFS, err := web.TemplatesFS()
-	if err != nil {
-		t.Fatalf("web.TemplatesFS failed: %v", err)
-	}
 
 	srv, err := New(Config{
 		Client:      client,
 		StaticFS:    staticFS,
-		TemplatesFS: tmplFS,
 		CacheTTL:    time.Minute,
 		ShareKey:    shareKey,
 	})
@@ -542,11 +537,9 @@ func TestLessAIDefaultAndCookiePersistence(t *testing.T) {
 		t.Fatalf("NewClient failed: %v", err)
 	}
 	staticFS, _ := web.StaticFS()
-	tmplFS, _ := web.TemplatesFS()
 	srv, err := New(Config{
 		Client:      client,
 		StaticFS:    staticFS,
-		TemplatesFS: tmplFS,
 		CacheTTL:    time.Minute,
 	})
 	if err != nil {
@@ -654,11 +647,9 @@ func TestMediaProxyHLSGzipAndCacheValidation(t *testing.T) {
 		t.Fatalf("NewClient failed: %v", err)
 	}
 	staticFS, _ := web.StaticFS()
-	tmplFS, _ := web.TemplatesFS()
 	srv, err := New(Config{
 		Client:      client,
 		StaticFS:    staticFS,
-		TemplatesFS: tmplFS,
 		CacheTTL:    time.Minute,
 	})
 	if err != nil {
@@ -740,11 +731,9 @@ func TestVideoGridPreloadNoneAndDerivedMP4(t *testing.T) {
 		t.Fatalf("NewClient failed: %v", err)
 	}
 	staticFS, _ := web.StaticFS()
-	tmplFS, _ := web.TemplatesFS()
 	srv, err := New(Config{
 		Client:      client,
 		StaticFS:    staticFS,
-		TemplatesFS: tmplFS,
 		CacheTTL:    time.Minute,
 	})
 	if err != nil {

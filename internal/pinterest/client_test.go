@@ -22,8 +22,14 @@ func TestAnonymousCookieJarPolicy(t *testing.T) {
 
 	jar.SetCookies(pinURL, []*http.Cookie{
 		{Name: "csrftoken", Value: "anon-csrf-123", Domain: ".pinterest.com", Path: "/"},
+		{Name: "_auth", Value: "0", Domain: ".pinterest.com", Path: "/"},
+		{Name: "_pinterest_sess", Value: "guest-sess-abc", Domain: ".pinterest.com", Path: "/"},
+		{Name: "tst", Value: "guest-tst-xyz", Domain: ".pinterest.com", Path: "/"},
+		{Name: "_b", Value: `"bid-val-123"`, Domain: ".pinterest.com", Path: "/"},
+	})
+	// Authenticated _auth=1 must always be rejected.
+	jar.SetCookies(pinURL, []*http.Cookie{
 		{Name: "_auth", Value: "1", Domain: ".pinterest.com", Path: "/"},
-		{Name: "_pinterest_sess", Value: "secret", Domain: ".pinterest.com", Path: "/"},
 	})
 	jar.SetCookies(evilURL, []*http.Cookie{
 		{Name: "csrftoken", Value: "evil-csrf", Path: "/"},
@@ -33,8 +39,17 @@ func TestAnonymousCookieJarPolicy(t *testing.T) {
 	})
 
 	cookies := jar.Cookies(pinURL)
-	if len(cookies) != 1 || cookies[0].Name != "csrftoken" || cookies[0].Value != "anon-csrf-123" {
-		t.Fatalf("expected only csrftoken for https pinterest, got %+v", cookies)
+	if len(cookies) != 5 {
+		t.Fatalf("expected 5 guest cookies for https pinterest, got %d: %+v", len(cookies), cookies)
+	}
+	if got := jar.CookieValue(pinURL, "_auth"); got != "0" {
+		t.Fatalf("expected _auth=0 (authenticated _auth=1 rejected), got %q", got)
+	}
+	if got := jar.CookieValue(pinURL, "_pinterest_sess"); got != "guest-sess-abc" {
+		t.Fatalf("expected guest _pinterest_sess preserved, got %q", got)
+	}
+	if !jar.HasGuestSession(pinURL) {
+		t.Fatalf("expected HasGuestSession=true")
 	}
 	if got := jar.CSRFToken(pinURL); got != "anon-csrf-123" {
 		t.Fatalf("expected CSRFToken=anon-csrf-123, got %q", got)
@@ -184,10 +199,11 @@ func TestSearchScopesAndPagination(t *testing.T) {
 	if len(page.Tabs) != 2 || page.Tabs[0].Label != "Sunset" || page.Tabs[1].Label != "Less AI" || !page.Tabs[1].FilterGenAI || !page.Tabs[1].IsGenAIFilter {
 		t.Fatalf("expected extracted rankedGuide and Less AI tab, got %+v", page.Tabs)
 	}
-	// Verify boolean false fields were NOT stripped from JSON options.
+	// Verify ungated search options shape so Pinterest returns full pin metadata
+	// (pinner, avatar, title, description, domain, stats) instead of stripped gated teasers.
 	if !strings.Contains(seenData[0], `"filter_genai":false`) || !strings.Contains(seenData[0], `"static_feed":false`) ||
 		!strings.Contains(seenData[0], `"gated":false`) || !strings.Contains(seenData[0], `"no_fetch_context_on_resource":false`) {
-		t.Fatalf("expected false boolean options preserved in JSON, got %s", seenData[0])
+		t.Fatalf("unexpected pins search options JSON: %s", seenData[0])
 	}
 
 	// Default client blocks unverified search pagination.
@@ -225,7 +241,7 @@ func TestSearchScopesAndPagination(t *testing.T) {
 	if _, err := c.SearchBoards(ctx, SearchParams{Query: "arch"}); err != nil {
 		t.Fatalf("SearchBoards failed: %v", err)
 	}
-	if !strings.Contains(seenData[2], `"page_size":null`) || !strings.Contains(seenData[2], `"rs":"content_type_filter"`) {
+	if !strings.Contains(seenData[2], `"page_size":null`) || !strings.Contains(seenData[2], `"gated":false`) || !strings.Contains(seenData[2], `"rs":"content_type_filter"`) {
 		t.Fatalf("unexpected boards search options: %s", seenData[2])
 	}
 
@@ -327,6 +343,15 @@ func TestAllRemainingResources(t *testing.T) {
 	boardPins, err := c.PublicBoardPins(ctx, "b1", "/puremichigan/great-lakes/", 25, "", nil)
 	if err != nil || len(boardPins.Results) != 1 || boardPins.Results[0].ID != "p3" {
 		t.Fatalf("PublicBoardPins unexpected: err=%v, boardPins=%+v", err, boardPins)
+	}
+	for _, resPath := range []string{
+		"/resource/UserPinsResource/get/",
+		"/resource/UserActivityPinsResource/get/",
+		"/resource/BoardFeedResource/get/",
+	} {
+		if !strings.Contains(seenResources[resPath], `"gated":false`) {
+			t.Fatalf("expected gated:false for %s, got %s", resPath, seenResources[resPath])
+		}
 	}
 
 	if got := ExtractPinID("meadows-necklace--181199584997439257"); got != "181199584997439257" {
@@ -687,5 +712,157 @@ func TestSearchPost403BootstrapsCSRFOnce(t *testing.T) {
 	}
 	if len(page.Results) != 1 || bootCalls != 1 || postCalls != 2 {
 		t.Fatalf("unexpected counts: results=%d bootCalls=%d postCalls=%d", len(page.Results), bootCalls, postCalls)
+	}
+}
+
+func TestGuestSessionBootstrapOn403AndAppVersionExtraction(t *testing.T) {
+	var bootstrapCalls int
+	var searchCalls int
+	var gotAppVersion string
+	var gotPlatformBid string
+	var gotHandler string
+	var gotSecFetchMode string
+	var gotCookieHeader string
+
+	c, _ := newMockServerClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			bootstrapCalls++
+			if r.Header.Get("Sec-Fetch-Mode") != "navigate" || r.Header.Get("Sec-Fetch-Dest") != "document" {
+				t.Errorf("expected browser navigation headers on bootstrap GET /, got mode=%q dest=%q",
+					r.Header.Get("Sec-Fetch-Mode"), r.Header.Get("Sec-Fetch-Dest"))
+			}
+			http.SetCookie(w, &http.Cookie{Name: "csrftoken", Value: "boot-csrf-999", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "_pinterest_sess", Value: "guest-sess-tok", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "tst", Value: "signed-tst-tok", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "_auth", Value: "0", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "l_o", Value: "logged-out-tok", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "__Secure-s_a", Value: "sec-sa-tok", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "_b", Value: "AZrsF8nkboTestBid", Path: "/"})
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<!doctype html><script id="__PWS_INITIAL_PROPS__" type="application/json">{"appVersion":"a1b2c3d"}</script>`))
+		case "/resource/BaseSearchResource/get/":
+			searchCalls++
+			if searchCalls == 1 {
+				// Simulate cold 403 HTML response before guest cookies are present.
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`<html><body>403 Forbidden</body></html>`))
+				return
+			}
+			gotAppVersion = r.Header.Get("X-App-Version")
+			gotPlatformBid = r.Header.Get("X-Pinterest-Platform-Bid")
+			gotHandler = r.Header.Get("X-Pinterest-Pws-Handler")
+			gotSecFetchMode = r.Header.Get("Sec-Fetch-Mode")
+			gotCookieHeader = r.Header.Get("Cookie")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"resource_response": {
+					"status": "success",
+					"data": {
+						"results": [
+							{
+								"id": "e1_AfqPShxe1Udv6EefbeasL",
+								"type": "pin",
+								"dominant_color": "#112233",
+								"images": {
+									"236x": {"url": "https://i.pinimg.com/236x/a/b/c.jpg", "width": 236, "height": 354},
+									"orig": {"url": "https://i.pinimg.com/originals/a/b/c.jpg", "width": 1000, "height": 1500}
+								}
+							}
+						]
+					}
+				}
+			}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}, false)
+
+	page, err := c.SearchPins(context.Background(), SearchParams{Query: "emma watson", Scope: ScopePins})
+	if err != nil {
+		t.Fatalf("SearchPins failed after 403 bootstrap: %v", err)
+	}
+	if bootstrapCalls != 1 || searchCalls != 2 {
+		t.Fatalf("expected 1 bootstrap call and 2 search calls, got bootstrap=%d search=%d", bootstrapCalls, searchCalls)
+	}
+	if len(page.Results) != 1 || page.Results[0].ID != "e1_AfqPShxe1Udv6EefbeasL" {
+		t.Fatalf("unexpected search results: %+v", page.Results)
+	}
+	if gotAppVersion != "a1b2c3d" {
+		t.Fatalf("expected dynamically extracted X-App-Version=a1b2c3d, got %q", gotAppVersion)
+	}
+	if gotPlatformBid != "AZrsF8nkboTestBid" {
+		t.Fatalf("expected X-Pinterest-Platform-Bid stripped of quotes, got %q", gotPlatformBid)
+	}
+	if gotHandler != "www/search/[scope].js" {
+		t.Fatalf("expected X-Pinterest-Pws-Handler=www/search/[scope].js, got %q", gotHandler)
+	}
+	if gotSecFetchMode != "cors" {
+		t.Fatalf("expected Sec-Fetch-Mode=cors, got %q", gotSecFetchMode)
+	}
+	for _, wantCookie := range []string{"csrftoken=boot-csrf-999", "_pinterest_sess=guest-sess-tok", "tst=signed-tst-tok", "_auth=0", "l_o=logged-out-tok", "__Secure-s_a=sec-sa-tok"} {
+		if !strings.Contains(gotCookieHeader, wantCookie) {
+			t.Fatalf("expected Cookie header to contain %q, got %q", wantCookie, gotCookieHeader)
+		}
+	}
+}
+
+func TestPublicIdeasFallbackToInterestAndBaseSearch(t *testing.T) {
+	var seenInterest bool
+	var seenSearchData string
+	var seenSearchHandler string
+
+	c, _ := newMockServerClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/resource/BestPinsFeedAltResource/get/":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"resource_response":{"status":"failure","message":"not found"}}`))
+		case "/resource/InterestResource/get/":
+			seenInterest = true
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"resource_response":{"status":"success","data":{"id":"961238559656","canonical_term":"Art","idea_klp_title":"Art"}}}`))
+		case "/resource/BaseSearchResource/get/":
+			seenSearchData = r.URL.Query().Get("data")
+			seenSearchHandler = r.Header.Get("X-Pinterest-Pws-Handler")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{
+				"resource_response": {
+					"status": "success",
+					"bookmark": "ideas-bm-2",
+					"data": {
+						"results": [
+							{"id": "7257604652407752", "type": "story"},
+							{
+								"id": "549791067028690222",
+								"type": "pin",
+								"images": {"orig": {"url": "https://i.pinimg.com/originals/1/2/3.jpg", "width": 800, "height": 1200}}
+							}
+						]
+					}
+				}
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}, false)
+
+	page, err := c.PublicIdeas(context.Background(), "art", "961238559656", "")
+	if err != nil {
+		t.Fatalf("PublicIdeas fallback failed: %v", err)
+	}
+	if !seenInterest {
+		t.Fatalf("expected InterestResource/get to be called on fallback")
+	}
+	if seenSearchHandler != "www/ideas/[interest]/[id].js" {
+		t.Fatalf("expected handler www/ideas/[interest]/[id].js, got %q", seenSearchHandler)
+	}
+	if !strings.Contains(seenSearchData, `"query":"Art"`) || !strings.Contains(seenSearchData, `"rs":"ipsf"`) || !strings.Contains(seenSearchData, `"gated":false`) {
+		t.Fatalf("unexpected ideas fallback search data: %s", seenSearchData)
+	}
+	if len(page.Results) != 1 || page.Results[0].ID != "549791067028690222" {
+		t.Fatalf("expected 1 filtered pin (story skipped), got %+v", page.Results)
 	}
 }

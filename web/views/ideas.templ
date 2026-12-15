@@ -1,0 +1,39 @@
+package views
+
+import "net/url"
+
+templ IdeasPage(data IdeasPageData) {
+	@Layout(data.PageBase, FirstNonEmpty(data.Title, "Ideas")+" | Flinternet", "") {
+		@Navbar(data.PageBase)
+		<main class="container" style="padding-top: 1.5rem;">
+			<div style="text-align: center; margin-bottom: 1.5rem;">
+				<h1 style="margin: 0; font-size: 2rem; text-transform: capitalize;">{ FirstNonEmpty(data.Title, "Explore Ideas") }</h1>
+			</div>
+			if len(data.Pins) > 0 {
+				@PinGrid(PinGridView{
+					Query:     data.Query,
+					Scope:     data.Scope,
+					IsSafari:  data.IsSafari,
+					Pins:      data.Pins,
+					PinTokens: data.PinTokens,
+				})
+				<div class="pagination-wrap">
+					if data.Bookmark != "" {
+						<a href={ templ.SafeURL("/ideas/" + url.PathEscape(data.Slug) + "/" + url.PathEscape(data.InterestID) + "/?bookmark=" + url.QueryEscape(data.Bookmark)) } class="load-more">Next page</a>
+					} else if data.Title != "" {
+						<a href={ templ.SafeURL("/search/pins/?q=" + url.QueryEscape(data.Title)) } class="load-more">More { data.Title } pins</a>
+					}
+				</div>
+			} else if len(data.Boards) > 0 {
+				@BoardGrid(data.Boards, "pinterest", "", "", false)
+				if data.Bookmark != "" {
+					<div class="pagination-wrap">
+						<a href={ templ.SafeURL("/ideas/?bookmark=" + url.QueryEscape(data.Bookmark)) } class="load-more">Next page</a>
+					</div>
+				}
+			} else {
+				<p style="text-align: center; padding: 3rem 1rem; color: var(--text-dim);">No ideas found.</p>
+			}
+		</main>
+	}
+}

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"html/template"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -12,63 +11,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/flinternet/flinternet/internal/pinterest"
+	"github.com/flinternet/flinternet/web/views"
 )
-
-func parseTemplates(templatesFS fs.FS) (*template.Template, error) {
-	if templatesFS == nil {
-		return nil, nil
-	}
-	funcMap := template.FuncMap{
-		"proxyURL": func(u string) string {
-			if p := pinterest.ProxyPath(u); p != "" {
-				return p
-			}
-			return u
-		},
-		"formatCount": func(n int) string {
-			if n >= 1_000_000 {
-				return fmt.Sprintf("%.1fM", float64(n)/1_000_000.0)
-			}
-			if n >= 1_000 {
-				return fmt.Sprintf("%.1fK", float64(n)/1_000.0)
-			}
-			return fmt.Sprintf("%d", n)
-		},
-		"formatDuration": func(sec float64) string {
-			if sec <= 0 {
-				return ""
-			}
-			total := int(sec + 0.5)
-			return fmt.Sprintf("%d:%02d", total/60, total%60)
-		},
-	}
-	return template.New("").Funcs(funcMap).ParseFS(templatesFS, "*.html")
-}
-
-type pageBase struct {
-	Version       string
-	Query         string
-	Scope         string
-	FilterGenAI   bool
-	Tabs          []pinterest.SearchTab
-	HasVideo      bool
-	IsSafari      bool
-	BaseOrigin    string
-	OgURL         string
-	OgTitle       string
-	OgDescription string
-	OgImage       string
-	OgImageWidth  int
-	OgImageHeight int
-	OgImageAlt    string
-	OgType        string
-	OgVideo       string
-	OgVideoWidth  int
-	OgVideoHeight int
-	TwitterCard   string
-	PinTokens     map[string]string
-}
 
 func requestOrigin(r *http.Request) string {
 	if r == nil {
@@ -118,7 +64,7 @@ func truncateMetaText(s string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
 }
 
-func (p *pageBase) populateMeta(r *http.Request) {
+func populateMeta(p *views.PageBase, r *http.Request) {
 	origin := requestOrigin(r)
 	p.BaseOrigin = origin
 	if r != nil && p.OgURL == "" {
@@ -145,72 +91,6 @@ func (p *pageBase) populateMeta(r *http.Request) {
 	}
 }
 
-type pinGridView struct {
-	Query     string
-	Scope     string
-	IsSafari  bool
-	Pins      []pinterest.Pin
-	PinTokens map[string]string
-}
-
-type searchPageData struct {
-	pageBase
-	Pins     []pinterest.Pin
-	Boards   []pinterest.Board
-	Users    []pinterest.UserProfile
-	Bookmark string
-}
-
-type pinPageData struct {
-	pageBase
-	Pin         pinterest.Pin
-	RelatedPins []pinterest.Pin
-	RelatedGrid pinGridView
-}
-
-type commentsPageData struct {
-	Version    string
-	PinID      string
-	Aid        string
-	RepliesFor string
-	Result     *pinterest.CommentResult
-}
-
-type userPageData struct {
-	pageBase
-	Profile  *pinterest.UserProfile
-	Tab      string
-	Boards   []pinterest.Board
-	Pins     []pinterest.Pin
-	Bookmark string
-}
-
-type boardPageData struct {
-	pageBase
-	Username string
-	Slug     string
-	Board    *pinterest.Board
-	Pins     []pinterest.Pin
-	Bookmark string
-}
-
-type ideasPageData struct {
-	pageBase
-	Title      string
-	Slug       string
-	InterestID string
-	Pins       []pinterest.Pin
-	Boards     []pinterest.Board
-	Bookmark   string
-}
-
-type errorPageData struct {
-	pageBase
-	Status  int
-	Message string
-	Detail  string
-}
-
 func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -233,12 +113,6 @@ func (s *Server) handleWeb(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleSearchPage(w, r, firstNonEmptyQuery(r.URL.Query().Get("scope"), "pins"))
-		return
-	}
-
-	// If no HTML templates were configured (e.g. minimal API-only tests), fall back to static index.html.
-	if s.tmpl == nil {
-		s.handleStaticFallback(w, r)
 		return
 	}
 
@@ -325,44 +199,28 @@ func (s *Server) serveEmbeddedStatic(w http.ResponseWriter, r *http.Request) {
 	http.ServeFileFS(w, r, s.staticFS, clean)
 }
 
-func (s *Server) handleStaticFallback(w http.ResponseWriter, r *http.Request) {
-	if s.staticFS == nil {
-		http.NotFound(w, r)
-		return
-	}
-	cleanPath := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-	if cleanPath == "" || cleanPath == "." {
-		cleanPath = "index.html"
-	}
-	if info, err := fs.Stat(s.staticFS, cleanPath); err == nil && !info.IsDir() {
-		http.ServeFileFS(w, r, s.staticFS, cleanPath)
-		return
-	}
-	if _, err := fs.Stat(s.staticFS, "index.html"); err == nil {
-		http.ServeFileFS(w, r, s.staticFS, "index.html")
-		return
-	}
-	http.NotFound(w, r)
-}
-
 func (s *Server) handleIndexPage(w http.ResponseWriter, r *http.Request) {
-	s.renderTemplate(w, r, http.StatusOK, "index.html", &pageBase{
+	base := views.PageBase{
 		Version:       Version,
 		Scope:         "pins",
 		OgTitle:       "Flinternet",
 		OgDescription: "Search public Pinterest pins, videos, boards, and creators without login walls.",
 		TwitterCard:   "summary",
-	})
+	}
+	populateMeta(&base, r)
+	s.renderComponent(w, r, http.StatusOK, "index", views.IndexPage(base))
 }
 
 func (s *Server) handleLegalPage(w http.ResponseWriter, r *http.Request) {
-	s.renderTemplate(w, r, http.StatusOK, "legal.html", &pageBase{
+	base := views.PageBase{
 		Version:       Version,
 		Scope:         "pins",
 		OgTitle:       "Legal Notice | Flinternet",
 		OgDescription: "Privacy and attribution notice for Flinternet.",
 		TwitterCard:   "summary",
-	})
+	}
+	populateMeta(&base, r)
+	s.renderComponent(w, r, http.StatusOK, "legal", views.LegalPage(base))
 }
 
 func (s *Server) handleSearchPage(w http.ResponseWriter, r *http.Request, scope string) {
@@ -431,8 +289,8 @@ func (s *Server) handleSearchPageWithQuery(w http.ResponseWriter, r *http.Reques
 		AllowUnverified: &allowUnverified,
 	}
 
-	data := searchPageData{
-		pageBase: pageBase{
+	data := views.SearchPageData{
+		PageBase: views.PageBase{
 			Version:     Version,
 			Query:       query,
 			Scope:       scope,
@@ -492,7 +350,8 @@ func (s *Server) handleSearchPageWithQuery(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	s.renderTemplate(w, r, http.StatusOK, "search.html", &data)
+	populateMeta(&data.PageBase, r)
+	s.renderComponent(w, r, http.StatusOK, "search", views.SearchPage(data))
 }
 
 func (s *Server) handlePinPage(w http.ResponseWriter, r *http.Request, rawID string) {
@@ -589,8 +448,8 @@ func (s *Server) handlePinPage(w http.ResponseWriter, r *http.Request, rawID str
 		}
 	}
 
-	s.renderTemplate(w, r, http.StatusOK, "pin.html", &pinPageData{
-		pageBase: pageBase{
+	pinData := views.PinPageData{
+		PageBase: views.PageBase{
 			Version:       Version,
 			Query:         query,
 			Scope:         scope,
@@ -610,14 +469,16 @@ func (s *Server) handlePinPage(w http.ResponseWriter, r *http.Request, rawID str
 		},
 		Pin:         pin,
 		RelatedPins: related,
-		RelatedGrid: pinGridView{
+		RelatedGrid: views.PinGridView{
 			Query:     query,
 			Scope:     scope,
 			IsSafari:  isSafari,
 			Pins:      related,
 			PinTokens: s.buildPinTokens(related),
 		},
-	})
+	}
+	populateMeta(&pinData.PageBase, r)
+	s.renderComponent(w, r, http.StatusOK, "pin", views.PinPage(pinData))
 }
 
 func (s *Server) handlePinCommentsPage(w http.ResponseWriter, r *http.Request, rawID string) {
@@ -649,13 +510,13 @@ func (s *Server) handlePinCommentsPage(w http.ResponseWriter, r *http.Request, r
 	if aid == "" {
 		aid = res.AggregatedPinID
 	}
-	s.renderTemplate(w, r, http.StatusOK, "comments.html", &commentsPageData{
+	s.renderComponent(w, r, http.StatusOK, "comments", views.CommentsPage(views.CommentsPageData{
 		Version:    Version,
 		PinID:      pinID,
 		Aid:        aid,
 		RepliesFor: repliesFor,
 		Result:     res,
-	})
+	}))
 }
 
 func (s *Server) handleUserPage(w http.ResponseWriter, r *http.Request, username, tab string) {
@@ -730,8 +591,8 @@ func (s *Server) handleUserPage(w http.ResponseWriter, r *http.Request, username
 	}
 
 	ogDesc := firstNonEmptyQuery(profile.About, fmt.Sprintf("%d followers · %d pins · %d boards on Flinternet", profile.FollowerCount, profile.PinCount, profile.BoardCount))
-	data := userPageData{
-		pageBase: pageBase{
+	data := views.UserPageData{
+		PageBase: views.PageBase{
 			Version:       Version,
 			Query:         r.URL.Query().Get("q"),
 			Scope:         firstNonEmptyQuery(r.URL.Query().Get("s"), "users"),
@@ -757,7 +618,8 @@ func (s *Server) handleUserPage(w http.ResponseWriter, r *http.Request, username
 		data.PinTokens = s.buildPinTokens(pins.Results)
 	}
 
-	s.renderTemplate(w, r, http.StatusOK, "user.html", &data)
+	populateMeta(&data.PageBase, r)
+	s.renderComponent(w, r, http.StatusOK, "user", views.UserPage(data))
 }
 
 func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request, username, slug string) {
@@ -781,8 +643,8 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request, usernam
 		ogImage = firstNonEmptyQuery(page.Results[0].FallbackImageURL, page.Results[0].ImageURL)
 	}
 
-	s.renderTemplate(w, r, http.StatusOK, "board.html", &boardPageData{
-		pageBase: pageBase{
+	boardData := views.BoardPageData{
+		PageBase: views.PageBase{
 			Version:       Version,
 			Query:         r.URL.Query().Get("q"),
 			Scope:         firstNonEmptyQuery(r.URL.Query().Get("s"), "boards"),
@@ -800,7 +662,9 @@ func (s *Server) handleBoardPage(w http.ResponseWriter, r *http.Request, usernam
 		Board:    board,
 		Pins:     page.Results,
 		Bookmark: page.Bookmark,
-	})
+	}
+	populateMeta(&boardData.PageBase, r)
+	s.renderComponent(w, r, http.StatusOK, "board", views.BoardPage(boardData))
 }
 
 func (s *Server) handleIdeasIndexPage(w http.ResponseWriter, r *http.Request) {
@@ -813,8 +677,8 @@ func (s *Server) handleIdeasIndexPage(w http.ResponseWriter, r *http.Request) {
 	if len(page.Results) > 0 {
 		ogImage = page.Results[0].CoverURL
 	}
-	s.renderTemplate(w, r, http.StatusOK, "ideas.html", &ideasPageData{
-		pageBase: pageBase{
+	ideasData := views.IdeasPageData{
+		PageBase: views.PageBase{
 			Version:       Version,
 			Scope:         "pins",
 			OgTitle:       "Explore Ideas | Flinternet",
@@ -824,7 +688,9 @@ func (s *Server) handleIdeasIndexPage(w http.ResponseWriter, r *http.Request) {
 		Title:    "Explore Ideas",
 		Boards:   page.Results,
 		Bookmark: page.Bookmark,
-	})
+	}
+	populateMeta(&ideasData.PageBase, r)
+	s.renderComponent(w, r, http.StatusOK, "ideas", views.IdeasPage(ideasData))
 }
 
 func (s *Server) handleIdeasTopicPage(w http.ResponseWriter, r *http.Request, slug, interestID string) {
@@ -846,8 +712,8 @@ func (s *Server) handleIdeasTopicPage(w http.ResponseWriter, r *http.Request, sl
 		ogW = first.Width
 		ogH = first.Height
 	}
-	s.renderTemplate(w, r, http.StatusOK, "ideas.html", &ideasPageData{
-		pageBase: pageBase{
+	ideasData := views.IdeasPageData{
+		PageBase: views.PageBase{
 			Version:       Version,
 			Query:         title,
 			Scope:         "pins",
@@ -866,18 +732,17 @@ func (s *Server) handleIdeasTopicPage(w http.ResponseWriter, r *http.Request, sl
 		InterestID: interestID,
 		Pins:       page.Results,
 		Bookmark:   page.Bookmark,
-	})
+	}
+	populateMeta(&ideasData.PageBase, r)
+	s.renderComponent(w, r, http.StatusOK, "ideas", views.IdeasPage(ideasData))
 }
 
-func (s *Server) renderTemplate(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
-	if m, ok := data.(interface{ populateMeta(*http.Request) }); ok && r != nil {
-		m.populateMeta(r)
-	}
+func (s *Server) renderComponent(w http.ResponseWriter, r *http.Request, status int, name string, c templ.Component) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(status)
-	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
-		s.logger.Error("template execution failed", "template", name, "error", err)
+	if err := c.Render(r.Context(), w); err != nil {
+		s.logger.Error("template rendering failed", "template", name, "error", err)
 	}
 }
 
@@ -892,12 +757,8 @@ func (s *Server) renderErrorPage(w http.ResponseWriter, r *http.Request, err err
 			detail += " (Retry-After: " + pErr.RetryAfter + ")"
 		}
 	}
-	if s.tmpl == nil {
-		http.Error(w, heading+": "+detail, status)
-		return
-	}
-	s.renderTemplate(w, r, status, "error.html", &errorPageData{
-		pageBase: pageBase{
+	errData := views.ErrorPageData{
+		PageBase: views.PageBase{
 			Version:     Version,
 			Scope:       "pins",
 			IsSafari:    isSafariRequest(r),
@@ -907,7 +768,9 @@ func (s *Server) renderErrorPage(w http.ResponseWriter, r *http.Request, err err
 		Status:  status,
 		Message: heading,
 		Detail:  detail,
-	})
+	}
+	populateMeta(&errData.PageBase, r)
+	s.renderComponent(w, r, status, "error", views.ErrorPage(errData))
 }
 
 func mapWebScope(raw string) string {

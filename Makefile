@@ -1,7 +1,10 @@
 BINARY := bin/flinternet
 ADDR ?= :8080
 
-.PHONY: build run test vet clean
+.PHONY: generate build run test vet clean
+
+generate:
+	templ generate -path web/views
 
 build:
 	go build -o $(BINARY) ./cmd/flinternet

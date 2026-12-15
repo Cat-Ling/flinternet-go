@@ -1,0 +1,50 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+)
+
+templ BoardPage(data BoardPageData) {
+	@Layout(data.PageBase, FirstNonEmpty(data.Board.Name, data.Slug)+" - @"+data.Username+" | Flinternet", "") {
+		@Navbar(data.PageBase)
+		<main class="container">
+			<section class="board-banner">
+				<div>
+					<h1>{ FirstNonEmpty(data.Board.Name, data.Slug) }</h1>
+					<p>
+						by <a href={ templ.SafeURL(UserPath(data.Username)) } style="color: var(--text); text-decoration: underline;">{ "@" + data.Username }</a>
+						if data.Board.Category != "" {
+							&middot; { data.Board.Category }
+						}
+						if data.Board.Description != "" {
+							&mdash; { data.Board.Description }
+						}
+					</p>
+				</div>
+				<div class="pin-stats-grid">
+					<span class="stat-chip"><strong>{ strconv.Itoa(data.Board.PinCount) }</strong> pins</span>
+					if data.Board.FollowerCount > 0 {
+						<span class="stat-chip"><strong>{ FormatCount(data.Board.FollowerCount) }</strong> followers</span>
+					}
+				</div>
+			</section>
+			if len(data.Pins) > 0 {
+				@PinGrid(PinGridView{
+					Query:     data.Query,
+					Scope:     data.Scope,
+					IsSafari:  data.IsSafari,
+					Pins:      data.Pins,
+					PinTokens: data.PinTokens,
+				})
+			} else {
+				<p style="text-align: center; padding: 3rem 1rem; color: var(--text-dim);">No pins found in this board.</p>
+			}
+			if data.Bookmark != "" {
+				<div class="pagination-wrap">
+					<a href={ templ.SafeURL("/" + url.PathEscape(data.Username) + "/" + url.PathEscape(data.Slug) + "/?bookmark=" + url.QueryEscape(data.Bookmark)) } class="load-more">Next page</a>
+				</div>
+			}
+		</main>
+	}
+}

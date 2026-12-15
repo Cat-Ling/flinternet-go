@@ -7,7 +7,7 @@ ARG TARGETVARIANT=""
 ARG VERSION=1.0.0
 
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
 COPY web ./web

@@ -3,6 +3,7 @@ package pinterest
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,16 +11,25 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
-	DefaultBaseURL   = "https://www.pinterest.com"
-	DefaultUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-	DefaultTimeout   = 20 * time.Second
-	maxResourceBody  = 16 * 1024 * 1024
+	DefaultBaseURL    = "https://www.pinterest.com"
+	DefaultUserAgent  = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+	DefaultAppVersion = "e0b9130"
+	DefaultTimeout    = 20 * time.Second
+	maxResourceBody   = 16 * 1024 * 1024
+	maxBootstrapBody  = 2 * 1024 * 1024
+)
+
+var (
+	chromeMajorPattern = regexp.MustCompile(`Chrome/(\d+)\.`)
+	appVersionPattern  = regexp.MustCompile(`"appVersion"\s*:\s*"([0-9a-fA-F]{6,40})"`)
 )
 
 // Config configures a guest-only Pinterest client.
@@ -41,12 +51,19 @@ type Client struct {
 	baseURL                   *url.URL
 	baseURLStr                string
 	userAgent                 string
-	appVersion                string
+	secChUA                   string
+	pinnedAppVersion          string
 	timeout                   time.Duration
 	allowUnverifiedPagination bool
+	allowInsecureForTests     bool
 	jar                       *AnonymousCookieJar
 	httpClient                *http.Client
 	mediaFetcher              *MediaFetcher
+
+	bootstrapMu        sync.Mutex
+	bootstrapped       bool
+	appVersionMu       sync.RWMutex
+	resolvedAppVersion string
 }
 
 // NewClient initializes an isolated, cookie-restricted Pinterest guest client.
@@ -87,6 +104,9 @@ func NewClient(cfg Config) (*Client, error) {
 			Timeout: timeout,
 			Transport: &http.Transport{
 				ForceAttemptHTTP2:     true,
+				TLSClientConfig: &tls.Config{
+					MinVersion: tls.VersionTLS13,
+				},
 				MaxIdleConns:          64,
 				MaxIdleConnsPerHost:   32,
 				IdleConnTimeout:       90 * time.Second,
@@ -118,17 +138,55 @@ func NewClient(cfg Config) (*Client, error) {
 		}
 	}
 
+	pinnedVer := strings.TrimSpace(cfg.AppVersion)
+	resolvedVer := pinnedVer
+	if resolvedVer == "" {
+		resolvedVer = DefaultAppVersion
+	}
+
 	return &Client{
 		baseURL:                   parsed,
 		baseURLStr:                baseStr,
 		userAgent:                 ua,
-		appVersion:                strings.TrimSpace(cfg.AppVersion),
+		secChUA:                   buildSecChUA(ua),
+		pinnedAppVersion:          pinnedVer,
+		resolvedAppVersion:        resolvedVer,
 		timeout:                   timeout,
 		allowUnverifiedPagination: cfg.AllowUnverifiedPagination,
+		allowInsecureForTests:     cfg.allowInsecureForTests,
 		jar:                       jar,
 		httpClient:                &clonedClient,
 		mediaFetcher:              newMediaFetcherWithTransport(timeout, ua, cfg.MediaTransport),
 	}, nil
+}
+
+func buildSecChUA(ua string) string {
+	m := chromeMajorPattern.FindStringSubmatch(ua)
+	if len(m) != 2 {
+		return ""
+	}
+	major := m[1]
+	return fmt.Sprintf(`"Google Chrome";v="%s", "Not/A)Brand";v="8", "Chromium";v="%s"`, major, major)
+}
+
+func (c *Client) effectiveAppVersion() string {
+	c.appVersionMu.RLock()
+	defer c.appVersionMu.RUnlock()
+	return c.resolvedAppVersion
+}
+
+func (c *Client) updateAppVersionFromHTML(body []byte) {
+	if c.pinnedAppVersion != "" || len(body) == 0 {
+		return
+	}
+	m := appVersionPattern.FindSubmatch(body)
+	if len(m) != 2 {
+		return
+	}
+	ver := string(m[1])
+	c.appVersionMu.Lock()
+	c.resolvedAppVersion = ver
+	c.appVersionMu.Unlock()
 }
 
 // BaseURL returns the normalized Pinterest web host URL.
@@ -195,25 +253,44 @@ func encodeResourceData[T any](options T) (string, error) {
 	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
 
+func (c *Client) applyBrowserHeaders(req *http.Request) {
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	req.Header.Set("DNT", "1")
+	if c.secChUA != "" {
+		req.Header.Set("Sec-Ch-Ua", c.secChUA)
+		req.Header.Set("Sec-Ch-Ua-Mobile", "?0")
+		req.Header.Set("Sec-Ch-Ua-Platform", `"Linux"`)
+	}
+}
+
 func (c *Client) applyResourceHeaders(req *http.Request, path, referer, handler, csrf string) {
 	if referer == "" {
-		referer = c.baseURLStr + path
+		referer = c.baseURLStr + "/"
 	}
+	c.applyBrowserHeaders(req)
 	req.Header.Set("Accept", "application/json, text/javascript, */*, q=0.01")
-	req.Header.Set("User-Agent", c.userAgent)
-	req.Header.Set("DNT", "1")
 	req.Header.Set("Referer", referer)
+	req.Header.Set("Sec-Fetch-Dest", "empty")
+	req.Header.Set("Sec-Fetch-Mode", "cors")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	req.Header.Set("X-Pinterest-AppState", "active")
 	req.Header.Set("X-Pinterest-Source-Url", path)
 	if handler != "" {
 		req.Header.Set("X-Pinterest-Pws-Handler", handler)
 	}
-	if c.appVersion != "" {
-		req.Header.Set("X-App-Version", c.appVersion)
+	if appVer := c.effectiveAppVersion(); appVer != "" {
+		req.Header.Set("X-App-Version", appVer)
 	}
-	if csrf != "" {
-		req.Header.Set("X-CSRFToken", csrf)
+	if bid := strings.Trim(c.jar.CookieValue(c.baseURL, "_b"), `"`); bid != "" {
+		req.Header.Set("X-Pinterest-Platform-Bid", bid)
+	}
+	if req.Method == http.MethodPost {
+		req.Header.Set("Origin", c.baseURLStr)
+		if csrf != "" {
+			req.Header.Set("X-CSRFToken", csrf)
+		}
 	}
 }
 
@@ -233,6 +310,53 @@ func (c *Client) bootstrapCSRF(ctx context.Context) string {
 	return c.jar.CSRFToken(c.baseURL)
 }
 
+// bootstrapGuestSession navigates to Pinterest's public HTML shell to receive
+// anonymous guest cookies (_pinterest_sess, tst, _auth=0, l_o, __Secure-s_a,
+// csrftoken, _routing_id, _b) and the live X-App-Version.
+func (c *Client) bootstrapGuestSession(ctx context.Context, force bool) bool {
+	c.bootstrapMu.Lock()
+	defer c.bootstrapMu.Unlock()
+
+	if !force && (c.bootstrapped || c.jar.HasGuestSession(c.baseURL)) {
+		return c.jar.HasGuestSession(c.baseURL)
+	}
+	if force {
+		c.jar.Clear()
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURLStr+"/", nil)
+	if err == nil {
+		c.applyBrowserHeaders(req)
+		req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8")
+		req.Header.Set("Sec-Fetch-Dest", "document")
+		req.Header.Set("Sec-Fetch-Mode", "navigate")
+		req.Header.Set("Sec-Fetch-Site", "none")
+		req.Header.Set("Sec-Fetch-User", "?1")
+		req.Header.Set("Upgrade-Insecure-Requests", "1")
+		if resp, doErr := c.httpClient.Do(req); doErr == nil {
+			hdrVer := strings.TrimSpace(resp.Header.Get("Pinterest-Version"))
+			if hdrVer != "" && c.pinnedAppVersion == "" {
+				c.appVersionMu.Lock()
+				c.resolvedAppVersion = hdrVer
+				c.appVersionMu.Unlock()
+			}
+			if c.pinnedAppVersion == "" && hdrVer == "" {
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBootstrapBody))
+				c.updateAppVersionFromHTML(body)
+			} else {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+			}
+			resp.Body.Close()
+		}
+	}
+
+	if c.jar.CSRFToken(c.baseURL) == "" {
+		c.bootstrapCSRF(ctx)
+	}
+	c.bootstrapped = true
+	return c.jar.HasGuestSession(c.baseURL)
+}
+
 func doResourceRequest[T any](ctx context.Context, c *Client, resource string, options T, opts requestOpts) (*resourceEnvelope, json.RawMessage, error) {
 	if err := validateResourceName(resource); err != nil {
 		return nil, nil, err
@@ -250,6 +374,11 @@ func doResourceRequest[T any](ctx context.Context, c *Client, resource string, o
 	method := strings.ToUpper(strings.TrimSpace(opts.method))
 	if method == "" {
 		method = http.MethodGet
+	}
+
+	// Warm up a real anonymous guest session before hitting /resource/ cold.
+	if !c.allowInsecureForTests && !c.jar.HasGuestSession(c.baseURL) {
+		c.bootstrapGuestSession(ctx, false)
 	}
 
 	endpoint := c.baseURLStr + "/resource/" + resource + "/get/"
@@ -291,12 +420,19 @@ func doResourceRequest[T any](ctx context.Context, c *Client, resource string, o
 	if err != nil {
 		return nil, nil, err
 	}
-	if method == http.MethodPost && resp.StatusCode == http.StatusForbidden && csrf == "" {
+	if resp.StatusCode == http.StatusForbidden {
 		ctype := resp.Header.Get("Content-Type")
 		retryAfter := resp.Header.Get("Retry-After")
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
 		resp.Body.Close()
-		if c.bootstrapCSRF(ctx) == "" {
+
+		refreshed := false
+		if method == http.MethodPost && csrf == "" {
+			refreshed = c.bootstrapGuestSession(ctx, true) && c.jar.CSRFToken(c.baseURL) != ""
+		} else {
+			refreshed = c.bootstrapGuestSession(ctx, true)
+		}
+		if !refreshed {
 			return nil, nil, newError(CodeGuestAccessBlocked, "Pinterest denied guest access (HTTP 403); no bypass attempted", http.StatusForbidden, ctype, retryAfter, nil)
 		}
 		resp, _, err = execute()

@@ -53,16 +53,10 @@ func main() {
 		logger.Error("failed to load embedded static assets", "error", err)
 		os.Exit(1)
 	}
-	templatesFS, err := web.TemplatesFS()
-	if err != nil {
-		logger.Error("failed to load embedded HTML templates", "error", err)
-		os.Exit(1)
-	}
 
 	srv, err := server.New(server.Config{
 		Client:      client,
 		StaticFS:    staticFS,
-		TemplatesFS: templatesFS,
 		CacheTTL:    *cacheTTL,
 		ShareKey:    *shareKey,
 		Logger:      logger,

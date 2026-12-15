@@ -1,0 +1,74 @@
+package views
+
+templ UserPage(data UserPageData) {
+	@Layout(data.PageBase, data.Profile.FullName+" (@"+data.Profile.Username+") | Flinternet", "") {
+		@Navbar(data.PageBase)
+		<main>
+			<section class="user-profile">
+				if data.Profile.AvatarURL != "" {
+					<img src={ templ.SafeURL(ProxyURL(data.Profile.AvatarURL)) } class="profile-avatar" alt={ "@" + data.Profile.Username }/>
+				} else {
+					<div class="profile-avatar"></div>
+				}
+				<div class="profile-info">
+					<h1>{ data.Profile.FullName }</h1>
+					<p class="profile-username">
+						{ "@" + data.Profile.Username }
+						if data.Profile.IsVerifiedMerchant {
+							&middot; Verified
+						}
+						if data.Profile.WebsiteURL != "" {
+							&middot; 
+							<a href={ templ.URL(data.Profile.WebsiteURL) } target="_blank" rel="noopener noreferrer nofollow" style="color: var(--text); text-decoration: underline;">{ data.Profile.WebsiteURL }</a>
+						}
+					</p>
+					<div class="profile-stats">
+						<span><strong>{ FormatCount(data.Profile.FollowerCount) }</strong> followers</span>
+						<span><strong>{ FormatCount(data.Profile.FollowingCount) }</strong> following</span>
+						if data.Profile.BoardCount > 0 {
+							<span><strong>{ FormatCount(data.Profile.BoardCount) }</strong> boards</span>
+						}
+						if data.Profile.PinCount > 0 {
+							<span><strong>{ FormatCount(data.Profile.PinCount) }</strong> pins</span>
+						}
+						if data.Profile.MonthlyViews > 0 {
+							<span><strong>{ FormatCount(data.Profile.MonthlyViews) }</strong> monthly views</span>
+						}
+					</div>
+					if data.Profile.About != "" {
+						<p class="profile-about">{ data.Profile.About }</p>
+					}
+				</div>
+			</section>
+			<nav class="search-filters" style="margin-bottom: 1rem;" aria-label="Profile tabs">
+				<a href={ templ.SafeURL(UserTabHref(data.Profile.Username, "boards")) } class={ "filter-item", templ.KV("active", data.Tab == "boards") }>Boards</a>
+				<a href={ templ.SafeURL(UserTabHref(data.Profile.Username, "created")) } class={ "filter-item", templ.KV("active", data.Tab == "created") }>Created</a>
+				<a href={ templ.SafeURL(UserTabHref(data.Profile.Username, "pins")) } class={ "filter-item", templ.KV("active", data.Tab == "pins") }>Saved Pins</a>
+			</nav>
+			if data.Tab == "boards" {
+				if len(data.Boards) > 0 {
+					@BoardGrid(data.Boards, data.Profile.Username, "", "", false)
+				} else {
+					<p style="text-align: center; padding: 3rem 1rem; color: var(--text-dim);">No public boards found.</p>
+				}
+			} else {
+				if len(data.Pins) > 0 {
+					@PinGrid(PinGridView{
+						Query:     data.Query,
+						Scope:     data.Scope,
+						IsSafari:  data.IsSafari,
+						Pins:      data.Pins,
+						PinTokens: data.PinTokens,
+					})
+				} else {
+					<p style="text-align: center; padding: 3rem 1rem; color: var(--text-dim);">No pins found in this tab.</p>
+				}
+			}
+			if data.Bookmark != "" {
+				<div class="pagination-wrap">
+					<a href={ templ.SafeURL(UserNextPageHref(data.Profile.Username, data.Tab, data.Bookmark)) } class="load-more">Load more</a>
+				</div>
+			}
+		</main>
+	}
+}

@@ -4,7 +4,7 @@ An open-source, self-hostable, unauthenticated Pinterest client with a zero-depe
 
 ## Features
 
-- **Unauthenticated Pinterest API**: Search pins, video pins, boards, and creators; browse public profiles, saved/created pins, boards, comments, comment replies, and ideas topics with anonymous `csrftoken`-only sessions.
+- **Unauthenticated Pinterest API**: Search pins, video pins, boards, and creators; browse public profiles, saved/created pins, boards, comments, comment replies, and ideas topics with anonymous guest-only sessions (`_auth=0`, rejecting authenticated cookies).
 - **Privacy Redirector Compatibility**: Drop-in replacement for `pinterest.com`, `i.pinimg.com`, and `v1.pinimg.com` paths (`/search/...`, `/pin/...`, `/ideas/...`, `/username/`, `/username/board/`, `/originals/...`, `/videos/iht/...`, plus Binternet `/api.php`, `/search.php`, `/image_proxy.php`).
 - **SSRF-Safe Media & Video Proxy**: Streams images, progressive MP4s, and rewrites CMAF HLS playlists (`.m3u8`, `.cmfv`, `.cmfa`) over pooled HTTP/2 connections.
 - **Zero External Go Dependencies**: Uses strictly the Go 1.26 standard library with embedded static assets and templates.

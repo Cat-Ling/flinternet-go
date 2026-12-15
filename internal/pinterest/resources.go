@@ -184,19 +184,19 @@ func EndpointCatalog() []EndpointSpec {
 }
 
 type baseSearchOptions struct {
-	Query                  string   `json:"query"`
-	Scope                  string   `json:"scope"`
-	AppliedProductFilters  string   `json:"appliedProductFilters"`
-	SEODrawerEnabled       bool     `json:"seoDrawerEnabled"`
-	AutoCorrectionDisabled bool     `json:"auto_correction_disabled"`
-	FilterGenAI            bool     `json:"filter_genai"`
-	SourceURL              string   `json:"source_url"`
-	StaticFeed             bool     `json:"static_feed"`
-	PageSize               *int     `json:"page_size"`
-	Gated                  bool     `json:"gated"`
-	NoFetchContextOnResource bool   `json:"no_fetch_context_on_resource"`
-	RS                     string   `json:"rs"`
-	Bookmarks              []string `json:"bookmarks,omitempty"`
+	Query                    string   `json:"query"`
+	Scope                    string   `json:"scope"`
+	AppliedProductFilters    string   `json:"appliedProductFilters"`
+	SEODrawerEnabled         bool     `json:"seoDrawerEnabled"`
+	AutoCorrectionDisabled   bool     `json:"auto_correction_disabled"`
+	FilterGenAI              bool     `json:"filter_genai"`
+	SourceURL                string   `json:"source_url"`
+	StaticFeed               bool     `json:"static_feed"`
+	PageSize                 *int     `json:"page_size"`
+	Gated                    bool     `json:"gated"`
+	NoFetchContextOnResource bool     `json:"no_fetch_context_on_resource"`
+	RS                       string   `json:"rs"`
+	Bookmarks                []string `json:"bookmarks,omitempty"`
 }
 
 func (c *Client) canPaginateUnverified(override *bool) bool {
@@ -285,7 +285,7 @@ func (c *Client) Search(ctx context.Context, params SearchParams) (*PageResult[j
 	env, rawBody, err := doResourceRequest(ctx, c, "BaseSearchResource", options, requestOpts{
 		sourceURL: sourceURL,
 		method:    method,
-		handler:   fmt.Sprintf("www/search/%s.js", scope),
+		handler:   "www/search/[scope].js",
 	})
 	if err != nil {
 		return nil, err
@@ -417,7 +417,7 @@ func (c *Client) SearchTabs(ctx context.Context, query, scope string) ([]SearchT
 	env, _, err := doResourceRequest(ctx, c, "SearchTabResource", options, requestOpts{
 		sourceURL: sourceURL,
 		method:    http.MethodGet,
-		handler:   fmt.Sprintf("www/search/%s.js", scope),
+		handler:   "www/search/[scope].js",
 	})
 	if err != nil {
 		return nil, err
@@ -680,16 +680,16 @@ func (c *Client) PublicBoard(ctx context.Context, username, slug string) (*Board
 }
 
 type boardFeedOptions struct {
-	BoardID             string    `json:"board_id"`
-	FieldSetKey         string    `json:"field_set_key"`
-	FilterSectionPins   bool      `json:"filter_section_pins"`
-	IsReact             bool      `json:"is_react"`
-	Prepend             bool      `json:"prepend"`
-	PageSize            int       `json:"page_size"`
-	Bookmarks           *[]string `json:"bookmarks"`
-	ReduxNormalizeFeed  bool      `json:"redux_normalize_feed"`
-	Gated               bool      `json:"gated"`
-	AddVase             bool      `json:"add_vase"`
+	BoardID            string    `json:"board_id"`
+	FieldSetKey        string    `json:"field_set_key"`
+	FilterSectionPins  bool      `json:"filter_section_pins"`
+	IsReact            bool      `json:"is_react"`
+	Prepend            bool      `json:"prepend"`
+	PageSize           int       `json:"page_size"`
+	Bookmarks          *[]string `json:"bookmarks"`
+	ReduxNormalizeFeed bool      `json:"redux_normalize_feed"`
+	Gated              bool      `json:"gated"`
+	AddVase            bool      `json:"add_vase"`
 }
 
 // PublicBoardPins calls BoardFeedResource/get for pins inside a public board.
@@ -999,9 +999,82 @@ func (c *Client) PublicIdeas(ctx context.Context, slug, interestID, bookmark str
 		handler:   "www/ideas/[interest]/[id].js",
 	})
 	if err != nil {
+		if bookmark == "" {
+			if fallbackPage, fbErr := c.publicIdeasViaSearch(ctx, cleanSlug, cleanID, sourceURL); fbErr == nil {
+				return fallbackPage, nil
+			}
+		}
 		return nil, err
 	}
 	page, err := decodePinOrBoardPage(env, rawBody, "BestPinsFeedAltResource/get", "B", NormalizePin)
+	if err != nil {
+		return nil, err
+	}
+	return filterValidPins(page), nil
+}
+
+type interestOptions struct {
+	FieldSetKey       string `json:"field_set_key"`
+	GetPageMetadata   bool   `json:"get_page_metadata"`
+	Interest          string `json:"interest"`
+	IsInternalPreview bool   `json:"is_internal_preview"`
+}
+
+type interestWire struct {
+	CanonicalTerm string `json:"canonical_term"`
+	IdeaKLPTitle  string `json:"idea_klp_title"`
+	Key           string `json:"key"`
+}
+
+func (c *Client) publicIdeasViaSearch(ctx context.Context, slug, interestID, sourceURL string) (*PageResult[Pin], error) {
+	query := strings.ReplaceAll(slug, "-", " ")
+	interestEnv, _, iErr := doResourceRequest(ctx, c, "InterestResource", interestOptions{
+		FieldSetKey:       "ideas_hub",
+		GetPageMetadata:   true,
+		Interest:          interestID,
+		IsInternalPreview: false,
+	}, requestOpts{
+		sourceURL: sourceURL,
+		method:    http.MethodGet,
+		handler:   "www/ideas/[interest]/[id].js",
+	})
+	if iErr == nil && interestEnv != nil && len(interestEnv.ResourceResponse.Data) > 0 {
+		var iw interestWire
+		if json.Unmarshal(interestEnv.ResourceResponse.Data, &iw) == nil {
+			if resolved := firstNonEmpty(iw.CanonicalTerm, iw.IdeaKLPTitle, iw.Key); resolved != "" {
+				query = resolved
+			}
+		}
+	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, newError(CodeValidationError, "unable to resolve interest query", 0, "", "", nil)
+	}
+
+	pageSize := 25
+	options := baseSearchOptions{
+		Query:                    query,
+		Scope:                    string(ScopePins),
+		AppliedProductFilters:    "---",
+		SEODrawerEnabled:         false,
+		AutoCorrectionDisabled:   false,
+		FilterGenAI:              false,
+		SourceURL:                "",
+		StaticFeed:               false,
+		PageSize:                 &pageSize,
+		Gated:                    false,
+		NoFetchContextOnResource: false,
+		RS:                       "ipsf",
+	}
+	env, rawBody, err := doResourceRequest(ctx, c, "BaseSearchResource", options, requestOpts{
+		sourceURL: sourceURL,
+		method:    http.MethodGet,
+		handler:   "www/ideas/[interest]/[id].js",
+	})
+	if err != nil {
+		return nil, err
+	}
+	page, err := decodePinOrBoardPage(env, rawBody, "BaseSearchResource/get", "A", NormalizePin)
 	if err != nil {
 		return nil, err
 	}

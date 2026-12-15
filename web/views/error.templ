@@ -1,0 +1,19 @@
+package views
+
+import "strconv"
+
+templ ErrorPage(data ErrorPageData) {
+	@Layout(data.PageBase, "Error "+strconv.Itoa(data.Status)+" | Flinternet", "") {
+		@Navbar(data.PageBase)
+		<main class="home-hero container">
+			<h1 class="logo" style="font-size: 4.5rem;">{ strconv.Itoa(data.Status) }</h1>
+			<h2 style="margin: 0 0 1rem;">{ data.Message }</h2>
+			if data.Detail != "" {
+				<div style="background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0.9rem 1.25rem; font-family: var(--mono); font-size: 0.86rem; color: var(--text-dim); max-width: 680px; word-break: break-word; margin-bottom: 1.5rem;">
+					{ data.Detail }
+				</div>
+			}
+			<a href="/" class="load-more">Return Home</a>
+		</main>
+	}
+}

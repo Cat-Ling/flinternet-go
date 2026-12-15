@@ -1,0 +1,78 @@
+package views
+
+import "strconv"
+
+templ CommentsPage(data CommentsPageData) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="UTF-8"/>
+			<meta name="referrer" content="no-referrer"/>
+			<link rel="stylesheet" href={ "/static/style.css?v=" + data.Version }/>
+			<style>
+				body { background: transparent; padding: 0; margin: 0; min-height: auto; }
+			</style>
+		</head>
+		<body>
+			<div class="comment-section" style="border-top: none; padding-top: 0;">
+				if data.RepliesFor != "" {
+					<div style="margin-bottom: 0.75rem;">
+						<a href={ templ.SafeURL(CommentsLinkHref(data.PinID, data.Aid, "", "")) } class="show-more-label">&larr; Back to comments</a>
+					</div>
+				}
+				if data.Result != nil && len(data.Result.Comments) > 0 {
+					<div class="comments-list">
+						for _, c := range data.Result.Comments {
+							<div class="comment-item">
+								if c.AuthorAvatar != "" {
+									<img src={ templ.SafeURL(ProxyURL(c.AuthorAvatar)) } class="comment-avatar" alt="" loading="lazy"/>
+								} else {
+									<div class="comment-avatar-placeholder"></div>
+								}
+								<div class="comment-content">
+									<div>
+										if c.AuthorUsername != "" {
+											<a href={ templ.SafeURL(UserPath(c.AuthorUsername)) } target="_top"><strong>{ c.AuthorName }</strong></a>
+										} else {
+											<strong>{ c.AuthorName }</strong>
+										}
+										if c.CreatedAt != "" {
+											<span class="comment-date">{ c.CreatedAt }</span>
+										}
+									</div>
+									if c.Text != "" {
+										<div style="margin-top: 0.2rem;">{ c.Text }</div>
+									}
+									for _, img := range c.Images {
+										<a href={ templ.SafeURL(ProxyURL(img.URL)) } target="_top">
+											<img src={ templ.SafeURL(ProxyURL(img.URL)) } class="comment-inline-image" alt="" loading="lazy"/>
+										</a>
+									}
+									<div class="comment-actions">
+										if c.Likes > 0 {
+											<span>{ strconv.Itoa(c.Likes) } likes</span>
+										}
+										if c.ReplyCount > 0 {
+											<a href={ templ.SafeURL(CommentsLinkHref(data.PinID, data.Aid, c.ID, "")) } style="color: var(--accent-soft);">{ strconv.Itoa(c.ReplyCount) } replies</a>
+										}
+									</div>
+								</div>
+							</div>
+						}
+					</div>
+					if data.Result.Bookmark != "" {
+						<div class="pagination-wrap" style="padding: 1rem 0;">
+							if data.RepliesFor != "" {
+								<a href={ templ.SafeURL(CommentsLinkHref(data.PinID, data.Aid, data.RepliesFor, data.Result.Bookmark)) } class="show-more-label">View more replies</a>
+							} else {
+								<a href={ templ.SafeURL(CommentsLinkHref(data.PinID, data.Aid, "", data.Result.Bookmark)) } class="show-more-label">View more comments</a>
+							}
+						</div>
+					}
+				} else {
+					<p style="text-align: center; color: var(--text-dim); padding: 1.5rem 0;">No comments yet.</p>
+				}
+			</div>
+		</body>
+	</html>
+}

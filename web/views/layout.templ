@@ -1,0 +1,275 @@
+package views
+
+import (
+	"strconv"
+
+	"github.com/flinternet/flinternet/internal/pinterest"
+)
+
+templ Layout(meta PageBase, title string, bodyClass string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="UTF-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+			<meta name="referrer" content="no-referrer"/>
+			<meta name="theme-color" content="#e60023"/>
+			<script>document.documentElement.classList.add("has-js");</script>
+			<meta name="description" content={ FirstNonEmpty(meta.OgDescription, "Search public Pinterest pins, videos, boards, and creators without login walls.") }/>
+			if meta.OgURL != "" {
+				<link rel="canonical" href={ templ.SafeURL(meta.OgURL) }/>
+			}
+			<meta property="og:site_name" content="Flinternet"/>
+			if meta.OgURL != "" {
+				<meta property="og:url" content={ templ.SafeURL(meta.OgURL) }/>
+			}
+			<meta property="og:type" content={ FirstNonEmpty(meta.OgType, "website") }/>
+			<meta property="og:title" content={ FirstNonEmpty(meta.OgTitle, "Flinternet") }/>
+			<meta property="og:description" content={ FirstNonEmpty(meta.OgDescription, "Search public Pinterest pins, videos, boards, and creators without login walls.") }/>
+			if meta.OgImage != "" {
+				<meta property="og:image" content={ templ.SafeURL(meta.OgImage) }/>
+			}
+			if meta.OgImageWidth > 0 && meta.OgImageHeight > 0 {
+				<meta property="og:image:width" content={ strconv.Itoa(meta.OgImageWidth) }/>
+				<meta property="og:image:height" content={ strconv.Itoa(meta.OgImageHeight) }/>
+			}
+			if meta.OgImageAlt != "" {
+				<meta property="og:image:alt" content={ meta.OgImageAlt }/>
+			}
+			if meta.OgVideo != "" {
+				<meta property="og:video" content={ templ.SafeURL(meta.OgVideo) }/>
+				<meta property="og:video:type" content="video/mp4"/>
+				if meta.OgVideoWidth > 0 && meta.OgVideoHeight > 0 {
+					<meta property="og:video:width" content={ strconv.Itoa(meta.OgVideoWidth) }/>
+					<meta property="og:video:height" content={ strconv.Itoa(meta.OgVideoHeight) }/>
+				}
+			}
+			<meta name="twitter:card" content={ FirstNonEmpty(meta.TwitterCard, "summary_large_image") }/>
+			<meta name="twitter:title" content={ FirstNonEmpty(meta.OgTitle, "Flinternet") }/>
+			<meta name="twitter:description" content={ FirstNonEmpty(meta.OgDescription, "Search public Pinterest pins, videos, boards, and creators without login walls.") }/>
+			if meta.OgImage != "" {
+				<meta name="twitter:image" content={ templ.SafeURL(meta.OgImage) }/>
+			}
+			if meta.OgImageAlt != "" {
+				<meta name="twitter:image:alt" content={ meta.OgImageAlt }/>
+			}
+			<link rel="stylesheet" href={ "/static/style.css?v=" + meta.Version }/>
+			<link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png"/>
+			<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png"/>
+			<link rel="icon" type="image/png" sizes="16x16" href="/static/favicon-16x16.png"/>
+			<link rel="shortcut icon" href="/static/favicon.ico"/>
+			<title>{ title }</title>
+		</head>
+		<body class={ templ.KV(bodyClass, bodyClass != "") }>
+			{ children... }
+			<script src="/static/masonry.pkgd.min.js"></script>
+			if meta.HasVideo {
+				<script src="/static/hls.light.min.js"></script>
+			}
+			<script src={ "/static/app.js?v=" + meta.Version }></script>
+		</body>
+	</html>
+}
+
+templ Navbar(meta PageBase) {
+	<header class="search-header-container">
+		<div class="search-header">
+			<a href="/" class="brand-link">Flinternet</a>
+			<form class="search-form" action={ templ.SafeURL("/search/" + FirstNonEmpty(meta.Scope, "pins") + "/") } method="get" autocomplete="off">
+				<div class="search-icon">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+						<circle cx="11" cy="11" r="8"></circle>
+						<line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+					</svg>
+				</div>
+				<input type="text" name="q" placeholder="Search pins, videos, @user, or user/board..." value={ meta.Query } required/>
+				<button type="submit" aria-label="Search">
+					<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+						<circle cx="11" cy="11" r="8"></circle>
+						<line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+					</svg>
+				</button>
+			</form>
+		</div>
+		if meta.Query != "" || len(meta.Tabs) > 0 {
+			<div class="header-collapsible">
+				<div class="header-collapsible-inner">
+					if meta.Query != "" {
+						<nav class="search-filters" aria-label="Search scopes">
+							<a href={ templ.SafeURL(SearchScopeHref("pins", meta.Query)) } class={ "filter-item", templ.KV("active", meta.Scope == "" || meta.Scope == "pins") }>All Pins</a>
+							<a href={ templ.SafeURL(SearchScopeHref("videos", meta.Query)) } class={ "filter-item", templ.KV("active", meta.Scope == "videos") }>Videos</a>
+							<a href={ templ.SafeURL(SearchScopeHref("boards", meta.Query)) } class={ "filter-item", templ.KV("active", meta.Scope == "boards") }>Boards</a>
+							<a href={ templ.SafeURL(SearchScopeHref("users", meta.Query)) } class={ "filter-item", templ.KV("active", meta.Scope == "users") }>Users</a>
+						</nav>
+					}
+					if len(meta.Tabs) > 0 {
+						<div class="guide-pills" aria-label="Topic guides">
+							for _, tab := range meta.Tabs {
+								<a
+									href={ templ.SafeURL(SearchTabHref(tab)) }
+									class={ "guide-chip", templ.KV("active", tab.IsSelected) }
+									if tab.IsGenAIFilter {
+										title="Toggle Less AI filter"
+									}
+								>{ tab.Label }</a>
+							}
+						</div>
+					}
+				</div>
+			</div>
+		}
+	</header>
+}
+
+templ PinGrid(grid PinGridView) {
+	<div class="grid">
+		<div class="grid-sizer"></div>
+		for _, pin := range grid.Pins {
+			<article class={ "grid-item post-card", templ.KV("video-item", pin.IsVideo) }>
+				<div class="post-header">
+					if pin.Pinner.Username != "" {
+						<a href={ templ.SafeURL(UserPath(pin.Pinner.Username)) } class="author-avatar-link">
+							if pin.Pinner.AvatarURL != "" {
+								<img src={ templ.SafeURL(ProxyURL(pin.Pinner.AvatarURL)) } class="author-avatar" alt="" loading="lazy"/>
+							} else {
+								<div class="author-avatar-placeholder"></div>
+							}
+						</a>
+						<a href={ templ.SafeURL(UserPath(pin.Pinner.Username)) } class="author-name">
+							{ FirstNonEmpty(pin.Pinner.FullName, "@"+pin.Pinner.Username) }
+						</a>
+					} else if pin.Pinner.FullName != "" {
+						if pin.Pinner.AvatarURL != "" {
+							<img src={ templ.SafeURL(ProxyURL(pin.Pinner.AvatarURL)) } class="author-avatar" alt="" loading="lazy"/>
+						} else {
+							<div class="author-avatar-placeholder"></div>
+						}
+						<span class="author-name">{ pin.Pinner.FullName }</span>
+					} else {
+						<div class="author-avatar-placeholder"></div>
+						<a href={ templ.SafeURL(PinHref(pin.ID, grid.PinTokens)) } class="author-name">
+							{ FirstNonEmpty(pin.Domain, "Pinterest Creator") }
+						</a>
+					}
+				</div>
+				<div
+					class="post-media"
+					style={ MediaPaddingStyle(pin.Width, pin.Height) }
+					if SafeHexColor(pin.DominantColor) != "" {
+						data-color={ SafeHexColor(pin.DominantColor) }
+					}
+				>
+					if pin.IsVideo {
+						<div class="video-container paused" data-pin-id={ pin.ID }>
+							<video
+								playsinline
+								preload="none"
+								poster={ PinMediaSrc(pin, grid.IsSafari, true) }
+								data-src={ PinVideoSrc(pin) }
+								if pin.MP4VideoURL != "" {
+									data-mp4={ ProxyURL(pin.MP4VideoURL) }
+								}
+								muted
+							>
+								Video playback requires a modern browser.
+							</video>
+							<a href={ templ.SafeURL(PinHref(pin.ID, grid.PinTokens)) } class="open-pin-link" title="Open pin" aria-label="Open pin">
+								<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+									<line x1="7" y1="17" x2="17" y2="7"></line>
+									<polyline points="7 7 17 7 17 17"></polyline>
+								</svg>
+							</a>
+							<div class="video-overlay">
+								<div class="play-pause-icon">
+									<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>
+								</div>
+							</div>
+							<div class="video-loader"></div>
+							<div class="video-controls-bottom">
+								<div class="mute-toggle" onclick="event.stopPropagation(); toggleMute(this);" title="Toggle Mute"></div>
+							</div>
+							<div class="video-progress-container"><div class="video-progress-bar"></div></div>
+						</div>
+					} else {
+						<a href={ templ.SafeURL(PinHref(pin.ID, grid.PinTokens)) } class="image-wrapper">
+							<img
+								loading="lazy"
+								if pin.Width > 0 && pin.Height > 0 {
+									width={ strconv.Itoa(pin.Width) }
+									height={ strconv.Itoa(pin.Height) }
+								}
+								src={ templ.SafeURL(PinMediaSrc(pin, grid.IsSafari, true)) }
+								alt={ FirstNonEmpty(pin.AltText, pin.Title, "Pinterest Pin") }
+								onload="this.closest('.post-media')?.classList.add('is-loaded');if(typeof window.recalculateMasonry==='function')window.recalculateMasonry()"
+							/>
+						</a>
+					}
+				</div>
+				<div class="post-meta">
+					<div class="post-actions">
+						<div class="action-item" title="Engagement">
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+							<span>{ FormatCount(pin.Likes) }</span>
+							if pin.Saves > 0 {
+								<span>&bull;</span>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+								<span>{ FormatCount(pin.Saves) }</span>
+							}
+							if pin.CommentCount > 0 {
+								<span>&bull;</span>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+								<span>{ FormatCount(pin.CommentCount) }</span>
+							}
+						</div>
+						<button
+							type="button"
+							class="share-btn"
+							title="Copy Pin Link"
+							data-share-title={ FirstNonEmpty(pin.Title, pin.RichTitle, "Pinterest Pin") }
+							data-share-url={ PinHref(pin.ID, grid.PinTokens) }
+							onclick="handleShare(event, this)"
+						>
+							<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg>
+						</button>
+					</div>
+					if FirstNonEmpty(pin.Title, pin.RichTitle, pin.AltText) != "" {
+						<a href={ templ.SafeURL(PinHref(pin.ID, grid.PinTokens)) } class="post-title">
+							{ FirstNonEmpty(pin.Title, pin.RichTitle, pin.AltText) }
+						</a>
+					}
+					if pin.Description != "" && pin.Description != " " {
+						<div class="post-description-container">
+							<input type="checkbox" id={ "desc-" + pin.ID } class="desc-toggle"/>
+							<div class="post-description">{ pin.Description }</div>
+							<label for={ "desc-" + pin.ID } class="show-more-label">more</label>
+						</div>
+					}
+				</div>
+			</article>
+		}
+	</div>
+}
+
+templ BoardGrid(boards []pinterest.Board, fallbackUsername, query, scope string, showOwner bool) {
+	<div class="boards-grid">
+		<div class="grid-sizer"></div>
+		for _, board := range boards {
+			<a href={ templ.SafeURL(BoardHref(FirstNonEmpty(board.Username, fallbackUsername), board.Slug, query, scope)) } class="board-card">
+				<div class="board-thumbnail">
+					if board.CoverURL != "" {
+						<img loading="lazy" src={ templ.SafeURL(ProxyURL(board.CoverURL)) } alt={ board.Name } onload="if(typeof window.recalculateMasonry==='function')window.recalculateMasonry()"/>
+					}
+				</div>
+				<div class="board-meta">
+					<h3>{ board.Name }</h3>
+					<p>
+						if showOwner && board.Username != "" {
+							{ "@" + board.Username } &middot; 
+						}
+						{ strconv.Itoa(board.PinCount) } Pins
+					</p>
+				</div>
+			</a>
+		}
+	</div>
+}

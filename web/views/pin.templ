@@ -1,0 +1,260 @@
+package views
+
+import (
+	"net/url"
+	"strconv"
+)
+
+templ PinPage(data PinPageData) {
+	@Layout(data.PageBase, PinDisplayTitle(data.Pin)+" | Flinternet", "pin-page") {
+		@Navbar(data.PageBase)
+		<main class="pin-container">
+			<div class="pin-split-view">
+				<div class="pin-media-column">
+					if data.Pin.IsVideo {
+						<div
+							class={ "pin-media-frame", templ.KV("has-aspect", data.Pin.Width > 0 && data.Pin.Height > 0) }
+							if data.Pin.Width > 0 && data.Pin.Height > 0 {
+								data-aspect-locked="1"
+								style={ PinAspectStyle(data.Pin.Width, data.Pin.Height) }
+							}
+							if SafeHexColor(data.Pin.DominantColor) != "" {
+								data-color={ SafeHexColor(data.Pin.DominantColor) }
+							}
+						>
+							<div class="video-container paused" data-autoload="true">
+								<video
+									playsinline
+									loop
+									muted
+									poster={ PinMediaSrc(data.Pin, data.IsSafari, false) }
+									data-src={ PinVideoSrc(data.Pin) }
+									if data.Pin.MP4VideoURL != "" {
+										data-mp4={ ProxyURL(data.Pin.MP4VideoURL) }
+									}
+								>
+									Video playback requires a modern browser.
+								</video>
+								<div class="video-overlay">
+									<div class="play-pause-icon">
+										<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>
+									</div>
+								</div>
+								<div class="video-loader"></div>
+								<div class="video-controls-bottom">
+									<div class="mute-toggle" onclick="event.stopPropagation(); toggleMute(this);" title="Toggle Mute"></div>
+									<div class="fullscreen-toggle" onclick="event.stopPropagation(); toggleFullscreen(this);" title="Fullscreen">
+										<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"></path></svg>
+									</div>
+								</div>
+								<div class="video-progress-container"><div class="video-progress-bar"></div></div>
+							</div>
+						</div>
+					} else {
+						<div
+							class={ "pin-media-frame", templ.KV("has-aspect", data.Pin.Width > 0 && data.Pin.Height > 0) }
+							if data.Pin.Width > 0 && data.Pin.Height > 0 {
+								data-aspect-locked="1"
+								style={ PinAspectStyle(data.Pin.Width, data.Pin.Height) }
+							}
+							if SafeHexColor(data.Pin.DominantColor) != "" {
+								data-color={ SafeHexColor(data.Pin.DominantColor) }
+							}
+						>
+							<img
+								if data.Pin.Width > 0 && data.Pin.Height > 0 {
+									width={ strconv.Itoa(data.Pin.Width) }
+									height={ strconv.Itoa(data.Pin.Height) }
+								}
+								src={ templ.SafeURL(PinMediaSrc(data.Pin, data.IsSafari, false)) }
+								alt={ FirstNonEmpty(data.Pin.AltText, data.Pin.Title, "Pinterest Pin") }
+								onload="this.closest('.pin-media-frame')?.classList.add('is-loaded')"
+							/>
+						</div>
+					}
+				</div>
+				<div class="pin-info-column">
+					<div class="pin-action-toolbar">
+						<div class="pin-toolbar-metrics">
+							if data.Query != "" {
+								<a href={ templ.SafeURL(SearchScopeHref(data.Scope, data.Query)) } class="back-link" title="Back" aria-label="Go back">
+									<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+										<line x1="19" y1="12" x2="5" y2="12"></line>
+										<polyline points="12 19 5 12 12 5"></polyline>
+									</svg>
+								</a>
+							} else {
+								<a href="/" class="back-link" title="Back" aria-label="Go back">
+									<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+										<line x1="19" y1="12" x2="5" y2="12"></line>
+										<polyline points="12 19 5 12 12 5"></polyline>
+									</svg>
+								</a>
+							}
+							<span class="toolbar-metric" title="Likes">
+								<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+								<span>{ FormatCount(data.Pin.Likes) }</span>
+							</span>
+							if data.Pin.CommentCount > 0 {
+								<a href="#pin-comments" class="toolbar-metric" title="Comments">
+									<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+									<span>{ FormatCount(data.Pin.CommentCount) }</span>
+								</a>
+							}
+							<button
+								type="button"
+								class="share-btn"
+								style="margin-left: 0;"
+								title="Copy Pin Link"
+								data-share-title={ FirstNonEmpty(data.Pin.Title, data.Pin.RichTitle, "Pinterest Pin") }
+								onclick="handleShare(event, this)"
+							>
+								<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path><polyline points="16 6 12 2 8 6"></polyline><line x1="12" y1="2" x2="12" y2="15"></line></svg>
+							</button>
+						</div>
+						if data.Pin.Link != "" {
+							<a href={ templ.URL(data.Pin.Link) } target="_blank" rel="noopener noreferrer nofollow" class="pin-visit-btn">Visit &#8599;</a>
+						}
+					</div>
+					<div class="pin-author-row">
+						if data.Pin.Pinner.Username != "" {
+							<a href={ templ.SafeURL(UserPath(data.Pin.Pinner.Username)) } class="author-avatar-link">
+								if data.Pin.Pinner.AvatarURL != "" {
+									<img src={ templ.SafeURL(ProxyURL(data.Pin.Pinner.AvatarURL)) } class="author-avatar" alt=""/>
+								} else {
+									<div class="author-avatar-placeholder"></div>
+								}
+							</a>
+							<div style="min-width: 0;">
+								<a href={ templ.SafeURL(UserPath(data.Pin.Pinner.Username)) } class="author-name" style="display: block;">
+									{ FirstNonEmpty(data.Pin.Pinner.FullName, "@"+data.Pin.Pinner.Username) }
+								</a>
+								<span style="font-size: 0.78rem; color: var(--text-dim);">{ "@" + data.Pin.Pinner.Username }</span>
+							</div>
+						} else if data.Pin.Pinner.FullName != "" {
+							if data.Pin.Pinner.AvatarURL != "" {
+								<img src={ templ.SafeURL(ProxyURL(data.Pin.Pinner.AvatarURL)) } class="author-avatar" alt=""/>
+							} else {
+								<div class="author-avatar-placeholder"></div>
+							}
+							<span class="author-name">{ data.Pin.Pinner.FullName }</span>
+						} else {
+							<div class="author-avatar-placeholder"></div>
+							<span class="author-name">{ FirstNonEmpty(data.Pin.Domain, "Pinterest Creator") }</span>
+						}
+					</div>
+					if FirstNonEmpty(data.Pin.Title, data.Pin.RichTitle, data.Pin.SEOTitle, data.Pin.AltText) != "" {
+						<h1 style="margin: 0; font-size: 1.35rem; line-height: 1.25;">{ FirstNonEmpty(data.Pin.Title, data.Pin.RichTitle, data.Pin.SEOTitle, data.Pin.AltText) }</h1>
+					} else if data.Pin.Pinner.FullName != "" {
+						<h1 style="margin: 0; font-size: 1.35rem; line-height: 1.25;">Pin by { data.Pin.Pinner.FullName }</h1>
+					}
+					if data.Pin.RichTitle != "" && data.Pin.Title != "" && data.Pin.RichTitle != data.Pin.Title {
+						<p style="margin: 0; font-size: 0.9rem; font-weight: 600; color: var(--text-dim);">
+							{ data.Pin.RichTitle }
+							if data.Pin.SiteName != "" {
+								&middot; { data.Pin.SiteName }
+							}
+						</p>
+					}
+					if FirstNonEmpty(data.Pin.Description, data.Pin.RichDescription) != "" {
+						<p style="margin: 0; font-size: 0.94rem; color: var(--text-dim); white-space: pre-line;">{ FirstNonEmpty(data.Pin.Description, data.Pin.RichDescription) }</p>
+					}
+					<div class="pin-stats-grid">
+						<span class="stat-chip"><strong>{ FormatCount(data.Pin.Likes) }</strong> likes</span>
+						if data.Pin.Saves > 0 {
+							<span class="stat-chip"><strong>{ FormatCount(data.Pin.Saves) }</strong> saves</span>
+						}
+						if data.Pin.Repins > 0 {
+							<span class="stat-chip"><strong>{ FormatCount(data.Pin.Repins) }</strong> repins</span>
+						}
+						if data.Pin.ShareCount > 0 {
+							<span class="stat-chip"><strong>{ FormatCount(data.Pin.ShareCount) }</strong> shares</span>
+						}
+						if data.Pin.Width > 0 && data.Pin.Height > 0 {
+							<span class="stat-chip"><strong>{ strconv.Itoa(data.Pin.Width) }&times;{ strconv.Itoa(data.Pin.Height) }</strong></span>
+						}
+						if data.Pin.Duration > 0 {
+							<span class="stat-chip"><strong>{ FormatDuration(data.Pin.Duration) }</strong> duration</span>
+						}
+						if SafeHexColor(data.Pin.DominantColor) != "" {
+							<span class="stat-chip">
+								<span class="color-swatch" style={ SwatchBackgroundStyle(data.Pin.DominantColor) }></span>
+								<strong>{ SafeHexColor(data.Pin.DominantColor) }</strong>
+							</span>
+						}
+						if data.Pin.Link != "" {
+							<a href={ templ.URL(data.Pin.Link) } target="_blank" rel="noopener noreferrer nofollow" class="stat-chip" style="border-color: var(--accent); color: var(--text);">
+								Source: <strong>{ FirstNonEmpty(data.Pin.Domain, "External Link") }</strong> &#8599;
+							</a>
+						} else if data.Pin.Domain != "" {
+							<span class="stat-chip">{ data.Pin.Domain }</span>
+						}
+					</div>
+					if data.Pin.Board.Username != "" && data.Pin.Board.Slug != "" {
+						<a href={ templ.SafeURL(BoardHref(data.Pin.Board.Username, data.Pin.Board.Slug, "", "")) } class="pin-board-pill">
+							if data.Pin.Board.CoverURL != "" {
+								<img src={ templ.SafeURL(ProxyURL(data.Pin.Board.CoverURL)) } class="pin-board-thumb" alt=""/>
+							}
+							<div>
+								<div style="font-size: 0.74rem; color: var(--text-dim);">Pinned to board</div>
+								<strong style="font-size: 0.92rem;">{ FirstNonEmpty(data.Pin.Board.Name, data.Pin.Board.Slug) }</strong>
+							</div>
+						</a>
+					}
+					if len(data.Pin.Hashtags) > 0 || len(data.Pin.VisualTags) > 0 {
+						<div class="pin-tags">
+							for _, tag := range data.Pin.Hashtags {
+								<a href={ templ.SafeURL("/search/pins/?q=" + url.QueryEscape(tag)) } class="guide-chip">{ tag }</a>
+							}
+							for _, tag := range data.Pin.VisualTags {
+								<a href={ templ.SafeURL("/search/pins/?q=" + url.QueryEscape(tag)) } class="guide-chip">{ tag }</a>
+							}
+						</div>
+					}
+					<details class="pin-depth-details">
+						<summary>Pin Details</summary>
+						<dl class="depth-kv">
+							<dt>Pin ID</dt>
+							<dd>{ data.Pin.ID }</dd>
+							if data.Pin.AggregatedPinID != "" {
+								<dt>Aggregated ID</dt>
+								<dd>{ data.Pin.AggregatedPinID }</dd>
+							}
+							if data.Pin.CreatedAt != "" {
+								<dt>Created</dt>
+								<dd>{ data.Pin.CreatedAt }</dd>
+							}
+							if data.Pin.SEOTitle != "" {
+								<dt>SEO Title</dt>
+								<dd>{ data.Pin.SEOTitle }</dd>
+							}
+							if data.Pin.AltText != "" {
+								<dt>Alt Text</dt>
+								<dd>{ data.Pin.AltText }</dd>
+							}
+						</dl>
+					</details>
+					<div class="comment-section" id="pin-comments">
+						<h3 class="comment-count-header">
+							Comments 
+							if data.Pin.CommentCount > 0 {
+								({ FormatCount(data.Pin.CommentCount) })
+							}
+						</h3>
+						if data.Pin.CommentsDisabled {
+							<p style="color: var(--text-dim); font-size: 0.88rem;">Comments are disabled for this pin.</p>
+						} else {
+							<iframe src={ templ.SafeURL(CommentsIframeSrc(data.Pin.ID, data.Pin.AggregatedPinID)) } class="comments-iframe" loading="lazy" title="Pin comments"></iframe>
+						}
+					</div>
+				</div>
+			</div>
+			if len(data.RelatedPins) > 0 {
+				<section style="margin-top: 2.25rem;">
+					<h2 style="text-align: center; font-size: 1.25rem; margin-bottom: 1rem;">More like this</h2>
+					@PinGrid(data.RelatedGrid)
+				</section>
+			}
+		</main>
+	}
+}

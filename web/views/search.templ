@@ -1,0 +1,64 @@
+package views
+
+import "net/url"
+
+func searchTitle(data SearchPageData) string {
+	suffix := ""
+	switch data.Scope {
+	case "videos":
+		suffix = " - Videos"
+	case "boards":
+		suffix = " - Boards"
+	case "users":
+		suffix = " - Creators"
+	}
+	return data.Query + suffix + " | Flinternet"
+}
+
+templ SearchPage(data SearchPageData) {
+	@Layout(data.PageBase, searchTitle(data), "") {
+		@Navbar(data.PageBase)
+		<main>
+			if len(data.Pins) > 0 {
+				@PinGrid(PinGridView{
+					Query:     data.Query,
+					Scope:     data.Scope,
+					IsSafari:  data.IsSafari,
+					Pins:      data.Pins,
+					PinTokens: data.PinTokens,
+				})
+			} else if len(data.Boards) > 0 {
+				@BoardGrid(data.Boards, "pinterest", data.Query, data.Scope, true)
+			} else if len(data.Users) > 0 {
+				<div class="users-grid">
+					for _, u := range data.Users {
+						<a href={ templ.SafeURL("/" + url.PathEscape(u.Username) + "/?q=" + url.QueryEscape(data.Query) + "&s=" + url.QueryEscape(data.Scope)) } class="user-card">
+							if u.AvatarURL != "" {
+								<img src={ templ.SafeURL(ProxyURL(u.AvatarURL)) } class="user-card-avatar" alt="" loading="lazy"/>
+							} else {
+								<div class="user-card-avatar"></div>
+							}
+							<div class="user-card-info">
+								<h3>{ FirstNonEmpty(u.FullName, u.Username) }</h3>
+								<p>{ "@" + u.Username }</p>
+								if u.FollowerCount > 0 {
+									<p>{ FormatCount(u.FollowerCount) } followers</p>
+								}
+							</div>
+						</a>
+					}
+				</div>
+			} else {
+				<div class="container" style="padding: 4rem 1rem; text-align: center; color: var(--text-dim);">
+					<h2>No results found for "{ data.Query }"</h2>
+					<p>Try another keyword or switch scopes above.</p>
+				</div>
+			}
+		</main>
+		if data.Bookmark != "" {
+			<div class="pagination-wrap">
+				<a href={ templ.SafeURL(SearchNextPageHref(data)) } class="load-more">Next page</a>
+			</div>
+		}
+	}
+}

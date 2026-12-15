@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html/template"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -35,7 +34,6 @@ const (
 type Config struct {
 	Client      *pinterest.Client
 	StaticFS    fs.FS
-	TemplatesFS fs.FS
 	CacheTTL    time.Duration
 	ShareKey    string
 	Logger      *slog.Logger
@@ -45,7 +43,6 @@ type Config struct {
 type Server struct {
 	client     *pinterest.Client
 	staticFS   fs.FS
-	tmpl       *template.Template
 	cacheTTL   time.Duration
 	shareCodec *shareCodec
 	logger     *slog.Logger
@@ -82,11 +79,6 @@ func New(cfg Config) (*Server, error) {
 		logger = slog.Default()
 	}
 
-	tmpl, err := parseTemplates(cfg.TemplatesFS)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse HTML templates: %w", err)
-	}
-
 	codec, err := newShareCodec(cfg.ShareKey)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize share key codec: %w", err)
@@ -95,7 +87,6 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{
 		client:             cfg.Client,
 		staticFS:           cfg.StaticFS,
-		tmpl:               tmpl,
 		cacheTTL:           ttl,
 		shareCodec:         codec,
 		logger:             logger,
