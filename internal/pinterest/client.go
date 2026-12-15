@@ -37,6 +37,7 @@ type Config struct {
 	BaseURL                   string
 	UserAgent                 string
 	AppVersion                string
+	DNS                       string
 	Timeout                   time.Duration
 	AllowUnverifiedPagination bool
 	HTTPClient                *http.Client
@@ -98,12 +99,36 @@ func NewClient(cfg Config) (*Client, error) {
 		jar.testAllowedHost = strings.ToLower(parsed.Hostname())
 	}
 
+	resolver, err := NewResolver(cfg.DNS, timeout)
+	if err != nil {
+		return nil, err
+	}
+
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
+		dialer := &net.Dialer{
+			Timeout:       5 * time.Second,
+			KeepAlive:     30 * time.Second,
+			FallbackDelay: 250 * time.Millisecond,
+		}
+		dialCtx := dialer.DialContext
+		if resolver != nil {
+			dialCtx = func(ctx context.Context, network, address string) (net.Conn, error) {
+				host, port, splitErr := net.SplitHostPort(address)
+				if splitErr != nil {
+					return nil, splitErr
+				}
+				ips, lookupErr := resolver.LookupIPAddr(ctx, host)
+				if lookupErr != nil {
+					return nil, lookupErr
+				}
+				return dialHappyEyeballs(ctx, dialer, network, port, interleaveIPAddrs(ips), happyEyeballsStagger)
+			}
+		}
 		httpClient = &http.Client{
 			Timeout: timeout,
 			Transport: &http.Transport{
-				ForceAttemptHTTP2:     true,
+				ForceAttemptHTTP2: true,
 				TLSClientConfig: &tls.Config{
 					MinVersion: tls.VersionTLS13,
 				},
@@ -112,11 +137,7 @@ func NewClient(cfg Config) (*Client, error) {
 				IdleConnTimeout:       90 * time.Second,
 				TLSHandshakeTimeout:   10 * time.Second,
 				ResponseHeaderTimeout: timeout,
-				DialContext: (&net.Dialer{
-					Timeout:       5 * time.Second,
-					KeepAlive:     30 * time.Second,
-					FallbackDelay: 250 * time.Millisecond,
-				}).DialContext,
+				DialContext:           dialCtx,
 			},
 		}
 	}
@@ -156,7 +177,7 @@ func NewClient(cfg Config) (*Client, error) {
 		allowInsecureForTests:     cfg.allowInsecureForTests,
 		jar:                       jar,
 		httpClient:                &clonedClient,
-		mediaFetcher:              newMediaFetcherWithTransport(timeout, ua, cfg.MediaTransport),
+		mediaFetcher:              newMediaFetcherWithTransport(timeout, ua, cfg.MediaTransport, resolver),
 	}, nil
 }
 

@@ -46,6 +46,7 @@ Every CLI flag can be configured via environment variables or a `.env` file in t
 | `-timeout` | `FLINTERNET_TIMEOUT` | `20s` | Upstream request timeout |
 | `-cache-ttl` | `FLINTERNET_CACHE_TTL` | `5m` | In-memory cache TTL |
 | `-app-version` | `FLINTERNET_APP_VERSION` | `""` | Optional `X-App-Version` header |
+| `-dns` | `FLINTERNET_DNS` | `""` | Optional custom DNS (`1.1.1.1`) or DoH URL (`https://1.1.1.1/dns-query`) |
 | `-allow-unverified-pagination` | `FLINTERNET_ALLOW_UNVERIFIED_PAGINATION` | `true` | Allow best-effort cursor continuations |
 | `-share-key` | `FLINTERNET_SHARE_KEY` | `""` | Optional secret key to AES-256-GCM encrypt self-contained `?p=` pin tokens (empty uses compact base64url) |
 | `-log-level` | `FLINTERNET_LOG_LEVEL` | `info` | Log level (`debug`, `info`, `warn`, `error`) |

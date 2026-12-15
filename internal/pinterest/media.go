@@ -5,14 +5,12 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -102,6 +100,7 @@ type MediaFetcher struct {
 	httpClient                 *http.Client
 	userAgent                  string
 	maxBytes                   int64
+	resolver                   IPResolver
 	allowLoopbackMediaForTests bool
 
 	dnsMu       sync.RWMutex
@@ -141,7 +140,11 @@ func (f *MediaFetcher) lookupValidatedIPs(ctx context.Context, host string) ([]n
 
 	// Decouple shared lookup from a single caller's cancellation while keeping a bounded timeout.
 	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	ips, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+	resolver := f.resolver
+	if resolver == nil {
+		resolver = net.DefaultResolver
+	}
+	ips, err := resolver.LookupIPAddr(lookupCtx, host)
 	cancel()
 
 	if err == nil {
@@ -154,9 +157,7 @@ func (f *MediaFetcher) lookupValidatedIPs(ctx context.Context, host string) ([]n
 		}
 	}
 	if err == nil && len(ips) > 1 {
-		sort.SliceStable(ips, func(i, j int) bool {
-			return (ips[i].IP.To4() != nil) && (ips[j].IP.To4() == nil)
-		})
+		ips = interleaveIPAddrs(ips)
 	}
 
 	flight.addrs = ips
@@ -182,26 +183,30 @@ func (f *MediaFetcher) lookupValidatedIPs(ctx context.Context, host string) ([]n
 // NewMediaFetcher builds a MediaFetcher with HTTP/2 multiplexing, pooled sockets,
 // DNS-rebinding protection, and no redirect following.
 func NewMediaFetcher(timeout time.Duration, userAgent string) *MediaFetcher {
-	return newMediaFetcherWithTransport(timeout, userAgent, nil)
+	return newMediaFetcherWithTransport(timeout, userAgent, nil, nil)
 }
 
-func newMediaFetcherWithTransport(timeout time.Duration, userAgent string, customTransport http.RoundTripper) *MediaFetcher {
+func newMediaFetcherWithTransport(timeout time.Duration, userAgent string, customTransport http.RoundTripper, resolver IPResolver) *MediaFetcher {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
 	if userAgent == "" {
 		userAgent = DefaultUserAgent
 	}
+	if resolver == nil {
+		resolver = net.DefaultResolver
+	}
 	f := &MediaFetcher{
 		userAgent:   userAgent,
 		maxBytes:    DefaultMaxMediaBytes,
+		resolver:    resolver,
 		dnsCache:    make(map[string]cachedDNSAddrs),
 		dnsInflight: make(map[string]*dnsFlight),
 	}
 
 	transport := customTransport
 	if transport == nil {
-		dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+		dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 		transport = &http.Transport{
 			ForceAttemptHTTP2:     true,
 			TLSClientConfig: &tls.Config{
@@ -211,7 +216,7 @@ func newMediaFetcherWithTransport(timeout time.Duration, userAgent string, custo
 			MaxIdleConnsPerHost:   32,
 			MaxConnsPerHost:       64,
 			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
+			TLSHandshakeTimeout:   6 * time.Second,
 			ResponseHeaderTimeout: timeout,
 			ExpectContinueTimeout: 1 * time.Second,
 			DisableCompression:    true,
@@ -227,29 +232,7 @@ func newMediaFetcherWithTransport(timeout time.Duration, userAgent string, custo
 				if err != nil {
 					return nil, err
 				}
-				perIPTimeout := min(3*time.Second, timeout)
-				for _, ipAddr := range ips {
-					attemptCtx := ctx
-					var attemptCancel context.CancelFunc
-					if len(ips) > 1 {
-						attemptCtx, attemptCancel = context.WithTimeout(ctx, perIPTimeout)
-					}
-					conn, dialErr := dialer.DialContext(attemptCtx, network, net.JoinHostPort(ipAddr.IP.String(), port))
-					if attemptCancel != nil {
-						attemptCancel()
-					}
-					if dialErr == nil {
-						return conn, nil
-					}
-					err = dialErr
-					if ctx.Err() != nil {
-						break
-					}
-				}
-				if err == nil {
-					err = errors.New("no resolved addresses available")
-				}
-				return nil, err
+				return dialHappyEyeballs(ctx, dialer, network, port, ips, happyEyeballsStagger)
 			},
 		}
 	}

@@ -29,6 +29,7 @@ func main() {
 		timeout                   = flag.Duration("timeout", envDurationOrDefault("FLINTERNET_TIMEOUT", 20*time.Second), "Upstream request timeout (env: FLINTERNET_TIMEOUT)")
 		cacheTTL                  = flag.Duration("cache-ttl", envDurationOrDefault("FLINTERNET_CACHE_TTL", 5*time.Minute), "In-memory response cache TTL (env: FLINTERNET_CACHE_TTL)")
 		appVersion                = flag.String("app-version", envOrDefault("FLINTERNET_APP_VERSION", ""), "Optional X-App-Version header (env: FLINTERNET_APP_VERSION)")
+		dnsServer                 = flag.String("dns", envOrDefault("FLINTERNET_DNS", ""), "Optional custom DNS or DoH URL (e.g. 1.1.1.1 or https://1.1.1.1/dns-query; env: FLINTERNET_DNS)")
 		allowUnverifiedPagination = flag.Bool("allow-unverified-pagination", envBoolOrDefault("FLINTERNET_ALLOW_UNVERIFIED_PAGINATION", true), "Allow best-effort unverified search/feed cursor continuations (env: FLINTERNET_ALLOW_UNVERIFIED_PAGINATION)")
 		shareKey                  = flag.String("share-key", envOrDefault("FLINTERNET_SHARE_KEY", ""), "Optional secret key to AES-256-GCM encrypt self-contained pin URL tokens (empty uses compact base64url; env: FLINTERNET_SHARE_KEY)")
 		logLevel                  = flag.String("log-level", envOrDefault("FLINTERNET_LOG_LEVEL", "info"), "Log level: debug, info, warn, error (env: FLINTERNET_LOG_LEVEL)")
@@ -41,6 +42,7 @@ func main() {
 		BaseURL:                   *baseURL,
 		Timeout:                   *timeout,
 		AppVersion:                *appVersion,
+		DNS:                       *dnsServer,
 		AllowUnverifiedPagination: *allowUnverifiedPagination,
 	})
 	if err != nil {
@@ -78,7 +80,11 @@ func main() {
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
-		logger.Info("flinternet server listening", "version", server.Version, "addr", *addr, "base_url", *baseURL)
+		logArgs := []any{"version", server.Version, "addr", *addr, "base_url", *baseURL}
+		if *dnsServer != "" {
+			logArgs = append(logArgs, "dns", *dnsServer)
+		}
+		logger.Info("flinternet server listening", logArgs...)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("HTTP server error", "error", err)
 			os.Exit(1)
